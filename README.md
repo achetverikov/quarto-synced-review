@@ -1,20 +1,31 @@
 # Quarto Linked Preview
 
-A draft VS Code extension that opens Quarto HTML in the editor group to the right of the source. The panes follow Markdown headings, numbered bold run-in headings such as **3.1. Overall performance.**, labelled figures and tables, and the opening words of each paragraph. Scrolling is interpolated between neighbouring anchors
+A VS Code extension for working on a Quarto document beside its rendered HTML. Scroll either pane to follow along in the other, or jump from a paragraph or figure in the preview to its source. You can also edit text and add CriticMarkup comments from the preview.
 
-## Try it
+## Installation
 
-1. Make sure the Quarto CLI is installed and that Quarto can render the document normally.
-2. Run **Extensions: Install from VSIX…** in VS Code and select **quarto-linked-preview-0.0.16.vsix**. To run the draft from source in a separate VS Code window, open PowerShell in this directory and use the following command.
+1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/). Check that `quarto --version` works in your terminal.
+2. [Download Quarto Linked Preview 0.0.16](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.16.vsix).
+3. In VS Code, press **F1**, choose **Extensions: Install from VSIX…**, and select the downloaded file.
 
-   ~~~powershell
-   code --new-window --extensionDevelopmentPath="$PWD"
-   ~~~
+## Open a preview
 
-3. Open the .qmd in the source editor and choose a preview command.
+Open a saved `.qmd` file, press **F1**, and choose one of these commands.
 
-   - **Quarto Linked Preview: Open Rendered HTML to the Side** watches the HTML with the same base name beside the .qmd and loads figures and other resources from the HTML folder and its subfolders. Run your usual Quarto render to refresh this pane. Use this mode when another Quarto command or the official extension handles rendering.
-   - **Quarto Linked Preview: Open to the Side** runs an HTML render. Running the command again only brings the preview to the front; use **Rebuild HTML** to render again, or enable **Quarto Linked Preview › Render On Save** if this extension is the only renderer for that file.
+- **Quarto Linked Preview: Open to the Side** renders the document and opens the result beside its source. Click **Rebuild HTML** to update the preview, or enable **Quarto Linked Preview › Render On Save** if this extension is the only renderer for that file.
+- **Quarto Linked Preview: Open Rendered HTML to the Side** opens an existing HTML file beside the source. For example, run `quarto render report.qmd --to html` and keep `report.html` beside `report.qmd`. The preview reloads when the HTML changes and loads its figures and other resources from the HTML folder and its subfolders.
+
+## Screenshots
+
+The Quarto source is on the left and the linked preview is on the right. The chart loads from a separate SVG file.
+
+![Quarto source on the left and the rendered trail-counts report with a bar chart on the right](docs/media/linked-preview.jpg)
+
+Click **Edit** in the preview and press **Enter** to apply a change. The source shows the replacement in CriticMarkup.
+
+![The preview reports a tracked edit and the source shows one volunteer replaced with two volunteers in CriticMarkup](docs/media/tracked-edit.jpg)
+
+## Preview controls
 
 **The toolbar** in the top-right corner of the preview has **✎ Edit**, **💬 Comment** and **↻ Rebuild HTML**. Edit: select the text to change and click it (only that text becomes editable), or click it with nothing selected and then click a paragraph to edit all of it. Comment: select text in the page, then click it. The same two actions appear in a bubble next to any selection. Rebuild shows progress while Quarto renders ("Chunk 12 of 38 · label", then "Running Pandoc…"), in the button, in a notification and in the status bar. A message appears next to the toolbar when an action cannot be done, for example when no text is selected.
 
@@ -35,6 +46,14 @@ To stop a render, click **■ Stop** in the preview, the stop icon in the title 
 Quarto needs R for documents with R chunks, and VS Code often starts without R on PATH. The extension finds it from, in order, **Quarto Linked Preview › R Path**, the R extension's settings (`r.rpath`, `r.rterm`, `r.executablePath`), PATH, and the usual Windows install folders, and the Output panel says which one it used.
 
 If VS Code cannot find Quarto, set **Quarto Linked Preview › Quarto Path** to the full executable path. Render messages appear in **Output → Quarto Linked Preview**. Quarto executes document code according to the project's execution settings.
+
+## Run from source
+
+From the repository folder, open the extension in a separate VS Code development window.
+
+```powershell
+code --new-window --extensionDevelopmentPath="$PWD"
+```
 
 ## Draft scope
 
