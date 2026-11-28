@@ -2,7 +2,7 @@
   "name": "quarto-linked-preview",
   "displayName": "Quarto Linked Preview",
   "description": "Preview rendered Quarto HTML beside its source with two-way heading sync.",
-  "version": "0.0.16",
+  "version": "0.0.17",
   "publisher": "local",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Other"],
@@ -36,12 +36,12 @@
       "editor/title": [
         {
           "command": "quartoLinkedPreview.rebuild",
-          "when": "resourceExtname == .qmd && !quartoLinkedPreview.rendering",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(qmd|md)$/i && !quartoLinkedPreview.rendering",
           "group": "navigation"
         },
         {
           "command": "quartoLinkedPreview.stop",
-          "when": "resourceExtname == .qmd && quartoLinkedPreview.rendering",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(qmd|md)$/i && quartoLinkedPreview.rendering",
           "group": "navigation"
         }
       ]

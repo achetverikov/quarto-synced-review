@@ -1,5 +1,6 @@
 const vscode = require('vscode');
 const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
@@ -10,6 +11,11 @@ const { findRBin } = require('./rpath');
 const { createTracker, lineSplitter } = require('./progress');
 const { chooseSnapshot, remapHeadings } = require('./snapshots');
 const { resolveResources } = require('./resources');
+
+function isPreviewSource(document) {
+  return document?.uri.scheme === 'file' && !document.isUntitled &&
+    /^(?:\.qmd|\.md)$/i.test(path.extname(document.fileName));
+}
 
 async function activate(context) {
   const output = vscode.window.createOutputChannel('Quarto Linked Preview');
@@ -42,7 +48,7 @@ async function activate(context) {
     activeRender.abort();
   }
 
-  // Normal `quarto render --to html`: writes the .html beside the .qmd, as the document's
+  // Normal `quarto render --to html`: writes the .html beside the source, as the document's
   // own format options say. Queued so it never overlaps another render from this window.
   // onLabel(text) also receives the progress text, e.g. for the preview's button.
   function rebuildHtml(uri, onLabel) {
@@ -67,26 +73,25 @@ async function activate(context) {
 
   async function rebuildCommand() {
     const editor = vscode.window.activeTextEditor;
-    const isQmd = editor?.document.uri.scheme === 'file' &&
-      path.extname(editor.document.fileName).toLowerCase() === '.qmd';
-    if (!isQmd && !current) {
-      vscode.window.showInformationMessage('Open a saved .qmd file in the source editor first.');
+    const hasSource = isPreviewSource(editor?.document);
+    if (!hasSource && !current) {
+      vscode.window.showInformationMessage('Open a saved .qmd or .md file in the source editor first.');
       return;
     }
-    const uri = isQmd ? editor.document.uri : current.uri;
+    const uri = hasSource ? editor.document.uri : current.uri;
     if (current?.uri.toString() === uri.toString()) return current.rebuild();
     if (editor?.document.isDirty) await editor.document.save();
     await rebuildHtml(uri).catch(error => showError(output, error));
   }
 
-  function open(renderedFile) {
+  function open(useRenderedHtml = false) {
     const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document.isUntitled || editor.document.uri.scheme !== 'file' ||
-        path.extname(editor.document.fileName).toLowerCase() !== '.qmd') {
-      vscode.window.showInformationMessage('Open a saved .qmd file in the source editor first.');
+    if (!isPreviewSource(editor?.document)) {
+      vscode.window.showInformationMessage('Open a saved .qmd or .md file in the source editor first.');
       return;
     }
-    const { uri } = editor.document;
+    const { uri, fileName } = editor.document;
+    const renderedFile = useRenderedHtml ? path.join(path.dirname(fileName), path.parse(fileName).name + '.html') : undefined;
     if (current?.uri.toString() === uri.toString() && current.renderedFile === renderedFile) {
       // Already open: just show it. Rebuild renders again.
       current.panel.reveal(undefined, true);
@@ -107,10 +112,7 @@ async function activate(context) {
     vscode.commands.registerCommand('quartoLinkedPreview.open', () => open()),
     vscode.commands.registerCommand('quartoLinkedPreview.rebuild', rebuildCommand),
     vscode.commands.registerCommand('quartoLinkedPreview.stop', stopRender),
-    vscode.commands.registerCommand('quartoLinkedPreview.openRenderedHtml', () => {
-      const source = vscode.window.activeTextEditor?.document.fileName;
-      open(source && path.join(path.dirname(source), path.parse(source).name + '.html'));
-    }),
+    vscode.commands.registerCommand('quartoLinkedPreview.openRenderedHtml', () => open(true)),
     { dispose: () => current?.panel.dispose() }
   );
 }
@@ -295,15 +297,25 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       const savedSource = await fs.readFile(fileName, 'utf8');
       if (closed) return;
       output.appendLine('Rendering ' + fileName);
-      const html = await vscode.window.withProgress(
+      // Quarto stages --output - at the source's normal HTML path and removes it afterward.
+      const previewName = 'quarto-linked-preview-' + randomUUID() + '.html';
+      const outputFile = await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Window, title: 'Quarto' },
         progress => runQuarto(
-          uri, ['render', fileName, '--to', 'html', '--output', '-', '--embed-resources'], output,
+          uri, ['render', fileName, '--to', 'html', '--output', previewName, '--embed-resources'], output,
           ({ label }) => {
             progress.report({ message: label });
             setRendering(true, label);
           }, signal));
-      return { html, savedSource };
+      if (!outputFile || path.basename(outputFile) !== previewName) {
+        throw new Error('Quarto did not report the temporary HTML file. See Quarto Linked Preview output.');
+      }
+      const previewPath = path.resolve(path.dirname(fileName), outputFile);
+      try {
+        return { html: await fs.readFile(previewPath, 'utf8'), savedSource };
+      } finally {
+        await fs.rm(previewPath, { force: true });
+      }
     });
   }
 
@@ -415,7 +427,7 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
   }
 
   // The Rebuild button. With a rendered-HTML preview this writes the .html beside the
-  // .qmd (the file watcher then reloads the pane); otherwise refresh() already renders.
+  // source (the file watcher then reloads the pane); otherwise refresh() already renders.
   async function rebuild() {
     if (closed) return;
     if (source.document.isDirty) await source.document.save();
@@ -505,7 +517,7 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       const firstLoad = displayedHtml === undefined;
       displayedHtml = html;
       output.appendLine(stamp() + 'Preview ' + (firstLoad ? 'loaded' : 'reloaded') + ', showing ' +
-        (renderedFile || 'Quarto output for ' + fileName + ' (rendered to memory, no HTML file)') +
+        (renderedFile || 'Quarto output for ' + fileName + ' (temporary HTML)') +
         ' (editing ' + (config().get('editing') ? 'on' : 'off') +
         ', comments ' + (config().get('comments') ? 'on' : 'off') + ').');
     } catch (error) {
@@ -576,10 +588,12 @@ function runQuarto(uri, args, output, onProgress, signal) {
       if (windows) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
       else process.kill(-child.pid, 'SIGTERM');
     }, { once: true });
-    const chunks = [];
-    child.stdout.setEncoding('utf8').on('data', chunk => chunks.push(chunk));
+    child.stdout.resume();
+    let outputFile;
     const feed = createTracker(fsSync.readFileSync(uri.fsPath, 'utf8'));
     const split = lineSplitter(line => {
+      const result = line.match(/^Output created: (.+)$/);
+      if (result) outputFile = result[1];
       const progress = feed(line);
       if (progress) onProgress?.(progress);
     });
@@ -590,7 +604,7 @@ function runQuarto(uri, args, output, onProgress, signal) {
     child.once('error', reject);
     child.once('close', code => {
       if (signal?.aborted) reject(stopped());
-      else if (code === 0) resolve(chunks.join(''));
+      else if (code === 0) resolve(outputFile);
       else reject(new Error('Quarto exited with code ' + code + '.'));
     });
   });
