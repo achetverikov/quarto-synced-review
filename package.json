@@ -1,0 +1,85 @@
+{
+  "name": "quarto-linked-preview",
+  "displayName": "Quarto Linked Preview",
+  "description": "Preview rendered Quarto HTML beside its source with two-way heading sync.",
+  "version": "0.0.16",
+  "publisher": "local",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "quartoLinkedPreview.open",
+        "title": "Quarto Linked Preview: Open to the Side"
+      },
+      {
+        "command": "quartoLinkedPreview.openRenderedHtml",
+        "title": "Quarto Linked Preview: Open Rendered HTML to the Side"
+      },
+      {
+        "command": "quartoLinkedPreview.rebuild",
+        "title": "Quarto Linked Preview: Rebuild HTML",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "quartoLinkedPreview.stop",
+        "title": "Quarto Linked Preview: Stop Rendering",
+        "icon": "$(debug-stop)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "quartoLinkedPreview.rebuild",
+          "when": "resourceExtname == .qmd && !quartoLinkedPreview.rendering",
+          "group": "navigation"
+        },
+        {
+          "command": "quartoLinkedPreview.stop",
+          "when": "resourceExtname == .qmd && quartoLinkedPreview.rendering",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Quarto Linked Preview",
+      "properties": {
+        "quartoLinkedPreview.quartoPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the Quarto executable. If empty, use the official extension's Quarto path or find Quarto on PATH."
+        },
+        "quartoLinkedPreview.rPath": {
+          "type": "string",
+          "default": "",
+          "description": "Folder containing Rscript (or the R, Rterm or Rscript file), put in front of PATH when Quarto runs. If empty, the R extension's settings (r.rpath, r.rterm, r.executablePath) are used, then PATH, then the usual Windows install folders."
+        },
+        "quartoLinkedPreview.comments": {
+          "type": "boolean",
+          "default": true,
+          "description": "Select text in the preview to add a CriticMarkup comment ({==text==}{>>AB: comment<<}) at that place in the source. Takes effect when the preview is next rendered."
+        },
+        "quartoLinkedPreview.editing": {
+          "type": "boolean",
+          "default": true,
+          "description": "Edit paragraphs in the preview (pencil button on hover). Changes are written to the source as CriticMarkup: {~~old~>new~~}, {--deleted--}, {++added++}. Takes effect when the preview is next rendered."
+        },
+        "quartoLinkedPreview.initials": {
+          "type": "string",
+          "default": "",
+          "description": "Initials put in front of comments added from the preview. Asked for the first time you comment."
+        },
+        "quartoLinkedPreview.renderOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Re-render when you save in Open to the Side mode. Enable this only if another Quarto process is not watching the same document."
+        }
+      }
+    }
+  }
+}

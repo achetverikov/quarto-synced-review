@@ -1,0 +1,608 @@
+const vscode = require('vscode');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
+const path = require('node:path');
+const { readHeadings } = require('./headings');
+const { planComment, snippet, lineTable, fenceClose, blockEnd } = require('./comments');
+const { planEdit, planHighlight } = require('./edits');
+const { findRBin } = require('./rpath');
+const { createTracker, lineSplitter } = require('./progress');
+const { chooseSnapshot, remapHeadings } = require('./snapshots');
+const { resolveResources } = require('./resources');
+
+async function activate(context) {
+  const output = vscode.window.createOutputChannel('Quarto Linked Preview');
+  const bridge = await fs.readFile(path.join(context.extensionPath, 'preview.js'), 'utf8');
+  output.appendLine('Quarto Linked Preview ' + context.extension.packageJSON.version + ' started.');
+  let current;
+  let renderQueue = Promise.resolve();
+  let activeRender; // AbortController of the render now running
+
+  // render(signal): signal is aborted by Stop Rendering.
+  function queueRender(render) {
+    const result = renderQueue.then(async () => {
+      const controller = new AbortController();
+      activeRender = controller;
+      vscode.commands.executeCommand('setContext', 'quartoLinkedPreview.rendering', true);
+      try {
+        return await render(controller.signal);
+      } finally {
+        activeRender = undefined;
+        vscode.commands.executeCommand('setContext', 'quartoLinkedPreview.rendering', false);
+      }
+    });
+    renderQueue = result.catch(() => {});
+    return result;
+  }
+
+  function stopRender() {
+    if (!activeRender) return output.appendLine(stamp() + 'No render is running.');
+    output.appendLine(stamp() + 'Stopping the render.');
+    activeRender.abort();
+  }
+
+  // Normal `quarto render --to html`: writes the .html beside the .qmd, as the document's
+  // own format options say. Queued so it never overlaps another render from this window.
+  // onLabel(text) also receives the progress text, e.g. for the preview's button.
+  function rebuildHtml(uri, onLabel) {
+    return vscode.window.withProgress({
+      location: vscode.ProgressLocation.Notification,
+      title: 'Rendering ' + path.basename(uri.fsPath) + ' to HTML',
+      cancellable: true
+    }, (progress, token) => queueRender(async signal => {
+      token.onCancellationRequested(stopRender);
+      output.appendLine('Rendering ' + uri.fsPath + ' to HTML');
+      let done = 0;
+      progress.report({ message: 'Starting Quarto…' });
+      onLabel?.('Starting…');
+      await runQuarto(uri, ['render', uri.fsPath, '--to', 'html'], output, ({ label, fraction }) => {
+        progress.report({ message: label, increment: Math.max(0, fraction - done) * 100 });
+        done = Math.max(done, fraction);
+        onLabel?.(label);
+      }, signal);
+      output.appendLine('Render finished.');
+    }));
+  }
+
+  async function rebuildCommand() {
+    const editor = vscode.window.activeTextEditor;
+    const isQmd = editor?.document.uri.scheme === 'file' &&
+      path.extname(editor.document.fileName).toLowerCase() === '.qmd';
+    if (!isQmd && !current) {
+      vscode.window.showInformationMessage('Open a saved .qmd file in the source editor first.');
+      return;
+    }
+    const uri = isQmd ? editor.document.uri : current.uri;
+    if (current?.uri.toString() === uri.toString()) return current.rebuild();
+    if (editor?.document.isDirty) await editor.document.save();
+    await rebuildHtml(uri).catch(error => showError(output, error));
+  }
+
+  function open(renderedFile) {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || editor.document.isUntitled || editor.document.uri.scheme !== 'file' ||
+        path.extname(editor.document.fileName).toLowerCase() !== '.qmd') {
+      vscode.window.showInformationMessage('Open a saved .qmd file in the source editor first.');
+      return;
+    }
+    const { uri } = editor.document;
+    if (current?.uri.toString() === uri.toString() && current.renderedFile === renderedFile) {
+      // Already open: just show it. Rebuild renders again.
+      current.panel.reveal(undefined, true);
+      current.loadIfEmpty();
+      return;
+    }
+    current?.panel.dispose();
+    const session = openPreview(editor, bridge, output, renderedFile, queueRender, rebuildHtml, stopRender);
+    current = session;
+    session.panel.onDidDispose(() => {
+      if (current === session) current = undefined;
+    });
+    session.refresh();
+  }
+
+  context.subscriptions.push(
+    output,
+    vscode.commands.registerCommand('quartoLinkedPreview.open', () => open()),
+    vscode.commands.registerCommand('quartoLinkedPreview.rebuild', rebuildCommand),
+    vscode.commands.registerCommand('quartoLinkedPreview.stop', stopRender),
+    vscode.commands.registerCommand('quartoLinkedPreview.openRenderedHtml', () => {
+      const source = vscode.window.activeTextEditor?.document.fileName;
+      open(source && path.join(path.dirname(source), path.parse(source).name + '.html'));
+    }),
+    { dispose: () => current?.panel.dispose() }
+  );
+}
+
+function openPreview(source, bridge, output, renderedFile, queueRender, rebuildHtml, stopRender) {
+  const { uri, fileName } = source.document;
+  const resourceRoot = renderedFile && vscode.Uri.file(path.dirname(renderedFile));
+  const panel = vscode.window.createWebviewPanel(
+    'quartoLinkedPreview', path.basename(fileName) + ' • Preview',
+    { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+    { enableScripts: true, localResourceRoots: resourceRoot ? [resourceRoot] : [], retainContextWhenHidden: true }
+  );
+  const resourceBase = resourceRoot && panel.webview.asWebviewUri(resourceRoot).toString().replace(/\/?$/, '/');
+  const resourceSource = resourceRoot ? panel.webview.cspSource + ' ' : '';
+  const activity = renderedFile ? 'Opening rendered HTML' : 'Rendering Quarto HTML';
+  panel.webview.html = '<!doctype html><body><p>' + activity + '…</p></body>';
+  const sourceColumn = source.viewColumn;
+  let closed = false;
+  let busy = false;
+  let queued = false;
+  let reloadTimer;
+  let rebuilding = false; // our own render is writing the HTML: ignore the file watcher
+  let incomplete = 0; // consecutive reads of a file that is still being written
+  let renderId = 0;
+  let ready = false;
+  let sourceHeadings = [];
+  let renderedHeadings = [];
+  let sourceVersion;
+  let matched = new Set();
+  let lastKey;
+  let ignoreEditorUntil = 0;
+  let displayedHtml;
+  let renderedText; // the version of the source the page was rendered from
+  let pending; // a loaded page waiting for an edit in the preview to finish
+  let editingNow = false;
+  let linked = true; // the Link/Unlink button: scroll the source and the preview together
+  const history = []; // recently saved versions of the source, oldest first
+  const remember = text => {
+    if (history[history.length - 1] !== text) history.push(text);
+    if (history.length > 30) history.shift();
+  };
+  if (!source.document.isDirty) remember(source.document.getText());
+  const config = () => vscode.workspace.getConfiguration('quartoLinkedPreview', uri);
+
+  function sourceEditor() {
+    const editors = vscode.window.visibleTextEditors.filter(
+      editor => editor.document.uri.toString() === uri.toString()
+    );
+    return editors.find(editor => editor.viewColumn === sourceColumn) || editors[0];
+  }
+
+  // Landmarks of the text now in the editor, carrying the ids of the landmarks of the
+  // rendered page they correspond to (the page may be from an earlier version of the text).
+  function viewHeadings(text) {
+    const current = readHeadings(text);
+    return renderedText === undefined || text === renderedText
+      ? current : remapHeadings(current, renderedHeadings);
+  }
+
+  function headingsFor(editor) {
+    if (editor.document.version !== sourceVersion) {
+      sourceHeadings = viewHeadings(editor.document.getText());
+      sourceVersion = editor.document.version;
+    }
+    return sourceHeadings;
+  }
+
+  // Where a source line lies between the two preview-matched anchors around it.
+  function locate(editor, line) {
+    const list = headingsFor(editor).filter(heading => matched.has(heading.id));
+    const index = list.findLastIndex(heading => heading.line <= line);
+    const current = list[index];
+    const next = list[index + 1];
+    const fraction = current && next
+      ? Math.round((line - current.line) / (next.line - current.line) * 100) / 100 : 0;
+    return { current, next, fraction, key: (current?.id || '') + ':' + fraction };
+  }
+
+  function sendPosition(editor) {
+    if (!editor || !ready || !linked || Date.now() < ignoreEditorUntil) return;
+    const line = editor.visibleRanges[0]?.start.line ?? editor.selection.active.line;
+    const { current, next, fraction, key } = locate(editor, line);
+    if (key === lastKey) return;
+    lastKey = key;
+    panel.webview.postMessage({
+      type: 'reveal', renderId, id: current?.id || '', nextId: next?.id, fraction
+    });
+  }
+
+  const listeners = [
+    vscode.workspace.onDidSaveTextDocument(document => {
+      if (document.uri.toString() !== uri.toString()) return;
+      remember(document.getText());
+      if (!renderedFile && config().get('renderOnSave')) refresh();
+    }),
+    vscode.window.onDidChangeTextEditorVisibleRanges(event => {
+      if (event.textEditor === sourceEditor()) sendPosition(event.textEditor);
+    }),
+    panel.webview.onDidReceiveMessage(message => {
+      if (message?.renderId !== renderId) return;
+      if (message.type === 'rebuild') rebuild();
+      if (message.type === 'stop') stopRender();
+      if (message.type === 'comment' && config().get('comments')) addComment(message);
+      if (message.type === 'edit' && config().get('editing')) editParagraph(message);
+      if (message.type === 'goto' && typeof message.id === 'string') goToSource(message.id);
+      if (message.type === 'editing') {
+        editingNow = Boolean(message.value);
+        if (!editingNow && pending) {
+          const page = pending;
+          pending = undefined;
+          refresh(page);
+        }
+      }
+      const editor = sourceEditor();
+      if (message.type === 'link') {
+        linked = Boolean(message.value);
+        output.appendLine('Scrolling ' + (linked ? 'linked' : 'unlinked') + '.');
+        lastKey = undefined;
+        sendPosition(editor); // on linking, the preview catches up with the source
+      }
+      if (message.type === 'ready') {
+        ready = true;
+        panel.webview.postMessage({ type: 'headings', renderId, headings: renderedHeadings });
+      }
+      if (message.type === 'anchors' && Array.isArray(message.ids)) {
+        matched = new Set(message.ids);
+        output.appendLine('Linked ' + matched.size + ' of ' + renderedHeadings.length + ' anchors.');
+        sendPosition(editor);
+      }
+      if (message.type === 'section' && ready && linked && editor && typeof message.id === 'string') {
+        const list = headingsFor(editor);
+        const heading = list.find(item => item.id === message.id);
+        if (message.id && !heading) return;
+        const next = list.find(item => item.id === message.nextId);
+        let line = heading?.line ?? 0;
+        if (heading && next && next.line > heading.line) {
+          line += Math.round(message.fraction * (next.line - heading.line));
+        }
+        lastKey = locate(editor, line).key;
+        ignoreEditorUntil = Date.now() + 160;
+        editor.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.AtTop);
+      }
+    })
+  ];
+  if (renderedFile) {
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(path.dirname(renderedFile), path.basename(renderedFile))
+    );
+    function reload() {
+      if (rebuilding) return; // rebuild() refreshes once the render has finished
+      incomplete = 0;
+      clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        output.appendLine(stamp() + 'HTML file updated on disk: ' + renderedFile);
+        refresh();
+      }, 250);
+    }
+    listeners.push(watcher, watcher.onDidCreate(reload), watcher.onDidChange(reload));
+  }
+  panel.onDidDispose(() => {
+    closed = true;
+    clearTimeout(reloadTimer);
+    // Let an active render finish so its knitr subprocess can clean up before the next render.
+    listeners.forEach(listener => listener.dispose());
+  });
+
+  async function loadPage() {
+    if (renderedFile) {
+      const html = await fs.readFile(renderedFile, 'utf8').catch(error => {
+        if (error.code === 'ENOENT') {
+          throw new Error('No HTML file at ' + renderedFile + '. Render ' + path.basename(fileName) +
+            ' to HTML to start the linked preview.');
+        }
+        throw error;
+      });
+      const now = source.document.getText();
+      return { html, candidates: history[history.length - 1] === now ? [...history] : [...history, now] };
+    }
+
+    return queueRender(async signal => {
+      if (closed) return;
+      const savedSource = await fs.readFile(fileName, 'utf8');
+      if (closed) return;
+      output.appendLine('Rendering ' + fileName);
+      const html = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Window, title: 'Quarto' },
+        progress => runQuarto(
+          uri, ['render', fileName, '--to', 'html', '--output', '-', '--embed-resources'], output,
+          ({ label }) => {
+            progress.report({ message: label });
+            setRendering(true, label);
+          }, signal));
+      return { html, savedSource };
+    });
+  }
+
+  function setRendering(value, label) {
+    if (!closed && ready) panel.webview.postMessage({ type: 'rendering', renderId, value, label });
+  }
+
+  // The arrow in the preview: select that paragraph (or figure chunk) in the source editor.
+  async function goToSource(id) {
+    const { document } = source;
+    const text = document.getText();
+    const heading = viewHeadings(text).find(item => item.id === id);
+    if (!heading) {
+      vscode.window.showInformationMessage('That part of the preview no longer matches the source. Rebuild the HTML first.');
+      return;
+    }
+    const lines = lineTable(text);
+    const last = heading.kind === 'id' ? (fenceClose(lines)[heading.line] ?? heading.line)
+      : blockEnd(lines, fenceClose(lines), heading.line);
+    const range = new vscode.Range(heading.line, 0, last, lines[last].text.length);
+    ignoreEditorUntil = Date.now() + 500; // the preview already shows this place
+    const shown = await vscode.window.showTextDocument(document, { viewColumn: source.viewColumn, selection: range });
+    shown.revealRange(new vscode.Range(heading.line, 0, heading.line, 0), vscode.TextEditorRevealType.AtTop);
+  }
+
+  async function getInitials() {
+    let who = config().get('initials').trim();
+    if (!who) {
+      who = (await vscode.window.showInputBox({
+        title: 'Your initials for CriticMarkup changes and comments',
+        prompt: 'Saved in the quartoLinkedPreview.initials setting. Leave empty to continue without initials.',
+        ignoreFocusOut: true
+      }))?.trim() ?? '';
+      if (who) await config().update('initials', who, vscode.ConfigurationTarget.Global);
+    }
+    return who;
+  }
+
+  // A paragraph edited in place in the preview, written into the source as tracked
+  // changes. All or nothing: if any change cannot be placed exactly, none is made.
+  async function editParagraph(message) {
+    if (typeof message.original !== 'string' || typeof message.text !== 'string') return;
+    const { document } = source;
+    const who = await getInitials();
+    try {
+      const text = document.getText();
+      const { edits, counts } = planEdit(text, viewHeadings(text), message, who);
+      if (!edits.length) return;
+      const edit = new vscode.WorkspaceEdit();
+      edits.forEach(item => edit.replace(
+        uri, new vscode.Range(document.positionAt(item.start), document.positionAt(item.end)), item.text));
+      await vscode.workspace.applyEdit(edit);
+      const line = document.positionAt(edits[0].start).line;
+      const summary = Object.entries({
+        replaced: counts.replaced, deleted: counts.deleted, added: counts.added,
+        'changed in your own addition': counts.edited
+      }).filter(([, n]) => n).map(([what, n]) => n + ' ' + what).join(', ');
+      output.appendLine('Edited paragraph at line ' + (line + 1) + ': ' + summary + '.');
+      const action = await vscode.window.showInformationMessage(
+        'Tracked changes added at line ' + (line + 1) + ' (' + summary + '). Save and rebuild to see them.',
+        'Show in source', 'Rebuild HTML');
+      if (action === 'Rebuild HTML') rebuild();
+      if (action === 'Show in source') {
+        const shown = await vscode.window.showTextDocument(document, source.viewColumn, true);
+        shown.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+      }
+    } catch (error) {
+      showError(output, error);
+    }
+  }
+
+  // A comment on text selected in the preview, written into the source as CriticMarkup
+  // ({==text==}{>>AB: comment<<}). The document is edited but not saved: review it, then
+  // save and rebuild to see the comment in the preview.
+  async function addComment(message) {
+    const { document } = source;
+    const quoted = snippet(String(message.text || ''));
+    if (!quoted) return;
+    const comment = await vscode.window.showInputBox({
+      title: 'Comment on the selected text', prompt: '“' + quoted + '”',
+      placeHolder: 'Comment (Enter to add, Esc to cancel)', ignoreFocusOut: true
+    });
+    if (!comment?.trim()) return;
+    const who = await getInitials();
+    try {
+      const text = document.getText();
+      const headings = viewHeadings(text);
+      // Wrap the selection like the CriticMarkup plugin; a note at the paragraph end if that cannot be placed.
+      const plan = planHighlight(text, headings, message, who, comment.trim()) ??
+        planComment(text, headings, message, who, comment.trim());
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(uri, new vscode.Range(document.positionAt(plan.start), document.positionAt(plan.end)), plan.text);
+      await vscode.workspace.applyEdit(edit);
+      const line = document.positionAt(plan.start).line;
+      output.appendLine('Comment added at line ' + (line + 1) + ' (' + plan.placed + ').');
+      const where = { selection: 'on the selected text', 'paragraph-end': 'at the end of its paragraph',
+        'after-chunk': 'after the code chunk' }[plan.placed];
+      const action = await vscode.window.showInformationMessage(
+        'Comment added ' + where + ' (line ' + (line + 1) + '). Save and rebuild to see it.',
+        'Show in source', 'Rebuild HTML');
+      if (action === 'Rebuild HTML') rebuild();
+      if (action === 'Show in source') {
+        const shown = await vscode.window.showTextDocument(document, source.viewColumn, true);
+        shown.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+      }
+    } catch (error) {
+      showError(output, error);
+    }
+  }
+
+  // The Rebuild button. With a rendered-HTML preview this writes the .html beside the
+  // .qmd (the file watcher then reloads the pane); otherwise refresh() already renders.
+  async function rebuild() {
+    if (closed) return;
+    if (source.document.isDirty) await source.document.save();
+    if (!renderedFile) return refresh();
+    setRendering(true);
+    rebuilding = true;
+    try {
+      await rebuildHtml(uri, label => setRendering(true, label));
+      rebuilding = false;
+      refresh();
+    } catch (error) {
+      showError(output, error);
+    } finally {
+      rebuilding = false;
+      setRendering(false);
+    }
+  }
+
+  async function refresh(preloaded) {
+    if (closed) return;
+    if (busy) {
+      queued = true;
+      return;
+    }
+    busy = true;
+    if (!renderedFile) setRendering(true);
+    try {
+      const page = preloaded ?? await loadPage();
+      if (closed || queued || !page) return;
+      const { html } = page;
+      if (!/<\/html>\s*$/i.test(html)) {
+        // Another process may still be writing the file; its final write triggers a reload.
+        if (renderedFile && incomplete++ < 40) {
+          if (incomplete === 1) output.appendLine(stamp() + 'HTML file is still being written; waiting.');
+          clearTimeout(reloadTimer);
+          reloadTimer = setTimeout(refresh, 500);
+          return;
+        }
+        throw new Error('Quarto did not return a complete HTML page.');
+      }
+      incomplete = 0;
+      if (html === displayedHtml) {
+        output.appendLine(stamp() + 'Page unchanged; preview not reloaded.');
+        return;
+      }
+      if (!/<head(?:\s[^>]*)?>/i.test(html)) {
+        throw new Error('Quarto did not return an HTML page.');
+      }
+      if (editingNow) {
+        // Do not pull the page out from under an edit in progress.
+        pending = page;
+        output.appendLine(stamp() + 'Page updated during an edit in the preview; it reloads when you finish editing.');
+        panel.webview.postMessage({
+          type: 'say', renderId, text: 'The document was updated; the preview reloads when you finish editing'
+        });
+        return;
+      }
+      pending = undefined;
+      let savedSource = page.savedSource;
+      if (savedSource === undefined) {
+        // Rendered by another process: use the saved version of the source that fits the page best.
+        const choice = chooseSnapshot(html, page.candidates);
+        savedSource = choice.text;
+        output.appendLine('The page matches saved version ' + (choice.index + 1) + ' of ' +
+          page.candidates.length + ' (' + choice.score + ' of ' + choice.total + ' paragraph openings).');
+      }
+      renderedText = savedSource;
+      sourceVersion = undefined; // landmarks have to be mapped again
+      renderedHeadings = readHeadings(savedSource);
+      lastKey = undefined;
+      matched = new Set();
+      ignoreEditorUntil = 0;
+      ready = false;
+      renderId++;
+      const previewHtml = resourceBase ? resolveResources(html, resourceBase) : html;
+      panel.webview.html = previewHtml.replace(/<head(?:\s[^>]*)?>/i, tag =>
+        tag +
+        '<meta http-equiv="Content-Security-Policy" content="' +
+        `default-src 'none'; script-src ${resourceSource}'unsafe-inline' https: data: blob:; ` +
+        `style-src ${resourceSource}'unsafe-inline' https: data:; img-src ${resourceSource}https: data: blob:; ` +
+        `font-src ${resourceSource}https: data:; media-src ${resourceSource}https: data: blob:; ` +
+        'connect-src https:; frame-src https:; worker-src blob:;">' +
+        '<script>(' + bridge + ')(' + renderId + ',' +
+        JSON.stringify({ comments: config().get('comments'), edit: config().get('editing'), linked }) +
+        ');</script>'
+      );
+      const firstLoad = displayedHtml === undefined;
+      displayedHtml = html;
+      output.appendLine(stamp() + 'Preview ' + (firstLoad ? 'loaded' : 'reloaded') + ', showing ' +
+        (renderedFile || 'Quarto output for ' + fileName + ' (rendered to memory, no HTML file)') +
+        ' (editing ' + (config().get('editing') ? 'on' : 'off') +
+        ', comments ' + (config().get('comments') ? 'on' : 'off') + ').');
+    } catch (error) {
+      if (!closed && !queued) {
+        showError(output, error);
+        setRendering(false);
+        if (!ready) {
+          panel.webview.html = '<!doctype html><body><p>' + (error.stopped
+            ? 'Render stopped. Run the Open command again to render.'
+            : 'Could not open the preview. See Quarto Linked Preview in Output.') + '</p></body>';
+        }
+      }
+    } finally {
+      busy = false;
+      if (queued) {
+        queued = false;
+        refresh();
+      }
+    }
+  }
+
+  // For a preview with no page yet (render stopped or failed) that is not already loading one.
+  function loadIfEmpty() {
+    if (displayedHtml === undefined && !busy) refresh();
+  }
+
+  return { uri, panel, renderedFile, refresh, rebuild, loadIfEmpty };
+}
+
+function quartoCommand(uri) {
+  return vscode.workspace.getConfiguration('quartoLinkedPreview', uri).get('quartoPath').trim() ||
+    vscode.workspace.getConfiguration('quarto', uri).get('path', '').trim() || 'quarto';
+}
+
+// Where VS Code settings say R is: this extension's rPath first, then the R extension's.
+function rSettings(uri) {
+  const platform = { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.platform];
+  const r = vscode.workspace.getConfiguration('r', uri);
+  return [
+    ['quartoLinkedPreview.rPath', vscode.workspace.getConfiguration('quartoLinkedPreview', uri).get('rPath')],
+    ['r.rpath.' + platform, r.get('rpath.' + platform)],
+    ['r.rterm.' + platform, r.get('rterm.' + platform)],
+    ['r.executablePath', r.get('executablePath')]
+  ].map(([source, value]) => ({ source, value }));
+}
+
+// Runs Quarto in the document's folder, streaming its messages to the output channel.
+// onProgress({ label, fraction }) is called as knitr works through the chunks.
+// Aborting signal kills Quarto with the R process it started and rejects with error.stopped.
+function runQuarto(uri, args, output, onProgress, signal) {
+  return new Promise((resolve, reject) => {
+    const stopped = () => Object.assign(new Error('Render stopped.'), { stopped: true });
+    if (signal?.aborted) return reject(stopped());
+    // Quarto needs Rscript on PATH; VS Code often starts without it.
+    const env = { ...process.env };
+    const rBin = findRBin(env, rSettings(uri));
+    if (rBin) {
+      env[rBin.pathKey] = rBin.dir + path.delimiter + (env[rBin.pathKey] || '');
+      output.appendLine('Using R from ' + rBin.dir + ' (' + rBin.source + ')');
+    }
+    const windows = process.platform === 'win32';
+    // Elsewhere Quarto gets its own process group, so the whole group can be killed.
+    const child = spawn(quartoCommand(uri), args, {
+      cwd: path.dirname(uri.fsPath), env, windowsHide: true, detached: !windows
+    });
+    signal?.addEventListener('abort', () => {
+      if (child.exitCode !== null) return;
+      if (windows) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+      else process.kill(-child.pid, 'SIGTERM');
+    }, { once: true });
+    const chunks = [];
+    child.stdout.setEncoding('utf8').on('data', chunk => chunks.push(chunk));
+    const feed = createTracker(fsSync.readFileSync(uri.fsPath, 'utf8'));
+    const split = lineSplitter(line => {
+      const progress = feed(line);
+      if (progress) onProgress?.(progress);
+    });
+    child.stderr.setEncoding('utf8').on('data', chunk => {
+      output.append(chunk);
+      split(chunk);
+    });
+    child.once('error', reject);
+    child.once('close', code => {
+      if (signal?.aborted) reject(stopped());
+      else if (code === 0) resolve(chunks.join(''));
+      else reject(new Error('Quarto exited with code ' + code + '.'));
+    });
+  });
+}
+
+const stamp = () => '[' + new Date().toLocaleTimeString() + '] ';
+
+function showError(output, error) {
+  output.appendLine(error.message);
+  if (error.stopped) return; // the user asked for it
+  vscode.window.showErrorMessage('Quarto Linked Preview: ' + error.message, 'Show Output')
+    .then(action => { if (action) output.show(true); });
+}
+
+module.exports = { activate };
