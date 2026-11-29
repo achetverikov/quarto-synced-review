@@ -47,6 +47,7 @@ function readHeadings(source) {
   let frontMatter = lines[0] === '---';
   let fence;
   let fenceLine;
+  let equationLine;
   let inComment = false;
   let previousText = '';
 
@@ -91,6 +92,20 @@ function readHeadings(source) {
     if (comment !== -1) {
       inComment = true;
       text = text.slice(0, comment);
+    }
+
+    if (!text.trim()) equationLine = undefined;
+    const math = text.match(/^ {0,3}\$\$/);
+    if (equationLine !== undefined || math) {
+      const close = text.indexOf('$$', equationLine === undefined ? math[0].length : 0);
+      const start = equationLine ?? line;
+      equationLine = close === -1 ? start : undefined;
+      if (close !== -1) {
+        const label = text.slice(close + 2).match(/^\s*\{#(eq-[\w:-]+)(?:\s[^}]*)?\}\s*$/)?.[1];
+        if (label) headings.push({ id: label, label, line: start, kind: 'equation' });
+      }
+      previousText = '';
+      continue;
     }
 
     const atx = text.match(/^ {0,3}#{1,6}[ \t]+(.+?)\s*$/);

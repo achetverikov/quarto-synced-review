@@ -182,7 +182,7 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
     return sourceHeadings;
   }
 
-  // Where a source line lies between the two preview-matched anchors around it.
+  // Source positions include a fractional line when wrapped text starts the viewport.
   function locate(editor, line) {
     const list = headingsFor(editor).filter(heading => matched.has(heading.id));
     const index = list.findLastIndex(heading => heading.line <= line);
@@ -195,7 +195,8 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
 
   function sendPosition(editor) {
     if (!editor || !ready || !linked || Date.now() < ignoreEditorUntil) return;
-    const line = editor.visibleRanges[0]?.start.line ?? editor.selection.active.line;
+    const position = editor.visibleRanges[0]?.start ?? editor.selection.active;
+    const line = position.line + position.character / (editor.document.lineAt(position.line).text.length + 1);
     const { current, next, fraction, key } = locate(editor, line);
     if (key === lastKey) return;
     lastKey = key;
@@ -253,11 +254,16 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
         const next = list.find(item => item.id === message.nextId);
         let line = heading?.line ?? 0;
         if (heading && next && next.line > heading.line) {
-          line += Math.round(message.fraction * (next.line - heading.line));
+          line += message.fraction * (next.line - heading.line);
         }
+        const wraps = editor.visibleRanges[0]?.start.character > 0 ||
+          vscode.workspace.getConfiguration('editor', editor.document).get('wordWrap', 'off') !== 'off';
+        const topLine = wraps ? Math.floor(line) : Math.round(line);
+        const length = editor.document.lineAt(topLine).text.length;
+        const column = wraps ? Math.min(length, Math.round((line - topLine) * (length + 1))) : 0;
         lastKey = locate(editor, line).key;
         ignoreEditorUntil = Date.now() + 160;
-        editor.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.AtTop);
+        editor.revealRange(new vscode.Range(topLine, column, topLine, column), vscode.TextEditorRevealType.AtTop);
       }
     })
   ];

@@ -1,11 +1,11 @@
 # Quarto Linked Preview
 
-A VS Code extension for working on a Quarto (`.qmd`) or Markdown (`.md`) document beside its rendered HTML. Scroll either pane to follow along in the other, or jump from a paragraph or figure in the preview to its source. You can also edit text and add CriticMarkup comments from the preview.
+A VS Code extension for working on a Quarto (`.qmd`) or Markdown (`.md`) document beside its rendered HTML. Scroll either pane to follow along in the other. The panes use headings, paragraphs, figures, and numbered equations to line up. You can also jump to the source, edit text, and add CriticMarkup comments from the preview.
 
 ## Installation
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/). Check that `quarto --version` works in your terminal.
-2. [Download Quarto Linked Preview 0.0.19](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.19.vsix).
+2. [Download Quarto Linked Preview 0.0.20](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.20.vsix).
 3. In VS Code, press **F1**, choose **Extensions: Install from VSIX…**, and select the downloaded file.
 
 ## Open a preview
@@ -63,6 +63,6 @@ code --new-window --extensionDevelopmentPath="$PWD"
 
 - One open preview at a time. Sync works best in standalone HTML reports; a paragraph whose opening is computed by inline R code is paired with its rendered paragraph by order, when the paragraphs between two text-matched ones agree in number. Generated outputs such as plots stay attached to their section. A document without headings still renders.
 - The extension queues its own renders in each VS Code window. The rendered HTML mode also works across other VS Code windows and render processes, since it only reads the HTML. To pick up changes to supporting files, render the .qmd again.
-- Website and book navigation, position inside a section, and HTML widgets that depend on a server are outside the draft's scope.
+- Website and book navigation and HTML widgets that depend on a server are outside the draft's scope.
 
 Inspired by the source-to-HTML anchor synchronization in [quarto-sync.nvim](https://github.com/luyiyun/quarto-sync.nvim).

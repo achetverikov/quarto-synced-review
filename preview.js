@@ -1,6 +1,7 @@
 function linkedPreview(renderId, options = {}) {
   const vscode = acquireVsCodeApi();
   let anchors = [];
+  let scrollAnchors = [];
   let lastHeadings = [];
   let say = () => {}; // short message in the toolbar, set once the page has loaded
   let lastKey;
@@ -51,9 +52,13 @@ function linkedPreview(renderId, options = {}) {
     let nextParagraph = 0;
     const matchedParagraph = new Map();
     for (const heading of headings) {
-      if (heading.kind === 'id') {
+      if (heading.kind === 'id' || heading.kind === 'equation') {
         const element = document.getElementById(heading.id);
-        if (element && article.contains(element)) matches.set(heading.id, element);
+        if (element && article.contains(element)) {
+          matches.set(heading.id, heading.kind === 'equation'
+            ? element.querySelector('.math.display, mjx-container[display="true"]') || element
+            : element);
+        }
       } else if (heading.kind === 'p') {
         if (!heading.label) continue;
         const index = paragraphKeys.findIndex(
@@ -102,25 +107,26 @@ function linkedPreview(renderId, options = {}) {
     }
 
     // Keep anchors in source order, dropping any that would run backwards in the page.
-    anchors = [];
+    scrollAnchors = [];
     for (const heading of headings) {
       const element = matches.get(heading.id);
-      const previous = anchors[anchors.length - 1]?.element;
+      const previous = scrollAnchors.at(-1)?.element;
       if (element && (!previous ||
           previous.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-        anchors.push({ id: heading.id, element });
+        scrollAnchors.push({ id: heading.id, kind: heading.kind, element });
       }
     }
-    vscode.postMessage({ type: 'anchors', renderId, ids: anchors.map(anchor => anchor.id) });
+    anchors = scrollAnchors.filter(anchor => anchor.kind !== 'equation');
+    vscode.postMessage({ type: 'anchors', renderId, ids: scrollAnchors.map(anchor => anchor.id) });
   }
 
   function reveal({ id, nextId, fraction = 0 }) {
-    const index = id ? anchors.findIndex(anchor => anchor.id === id) : -1;
+    const index = id ? scrollAnchors.findIndex(anchor => anchor.id === id) : -1;
     if (id && index === -1) return;
-    const next = anchors[index + 1];
+    const next = scrollAnchors[index + 1];
     let y = 0;
     if (index !== -1) {
-      y = top(anchors[index].element);
+      y = top(scrollAnchors[index].element);
       if (next && next.id === nextId) y += fraction * (top(next.element) - y);
       y -= offset;
     }
@@ -529,29 +535,29 @@ function linkedPreview(renderId, options = {}) {
     framePending = true;
     requestAnimationFrame(() => {
       framePending = false;
-      if (performance.now() < ignoreScrollUntil || anchors.length === 0) return;
+      if (performance.now() < ignoreScrollUntil || scrollAnchors.length === 0) return;
       let index = -1;
       let fraction = 0;
       if (window.scrollY > 2) {
         const atBottom = window.scrollY + window.innerHeight >=
           document.documentElement.scrollHeight - 2;
         const position = window.scrollY + offset;
-        index = atBottom ? anchors.length - 1 :
-          anchors.findLastIndex(anchor => top(anchor.element) <= position + 8);
-        const next = anchors[index + 1];
+        index = atBottom ? scrollAnchors.length - 1 :
+          scrollAnchors.findLastIndex(anchor => top(anchor.element) <= position + 8);
+        const next = scrollAnchors[index + 1];
         if (index !== -1 && next && !atBottom) {
-          const start = top(anchors[index].element);
+          const start = top(scrollAnchors[index].element);
           const span = top(next.element) - start;
           if (span > 0) fraction = Math.min(1, Math.max(0, (position - start) / span));
         }
       }
       fraction = Math.round(fraction * 100) / 100;
-      const id = index === -1 ? '' : anchors[index].id;
+      const id = index === -1 ? '' : scrollAnchors[index].id;
       const key = id + ':' + fraction;
       if (key === lastKey) return;
       lastKey = key;
       vscode.postMessage({
-        type: 'section', renderId, id, nextId: anchors[index + 1]?.id, fraction
+        type: 'section', renderId, id, nextId: scrollAnchors[index + 1]?.id, fraction
       });
     });
   }, { passive: true });
