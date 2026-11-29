@@ -422,6 +422,100 @@ function linkedPreview(renderId, options = {}) {
     window.addEventListener('scroll', update, { passive: true });
   }
 
+  function enableReview(addTool) {
+    const tool = addTool('Review edits', 'Accept or reject tracked edits in the source');
+    const panel = document.createElement('div');
+    panel.hidden = true;
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', 'Review tracked edits');
+    panel.style.cssText = 'position:absolute;top:calc(100% + 6px);right:0;width:min(350px,calc(100vw - 16px));' +
+      'box-sizing:border-box;padding:10px;background:#fff;color:#222;border:1px solid #aaa;' +
+      'border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.3);';
+    tool.parentElement.append(panel);
+    const title = document.createElement('strong');
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.style.margin = '6px 0 0';
+    const words = document.createElement('div');
+    words.style.cssText = 'max-height:45vh;overflow:auto;overflow-wrap:anywhere;';
+    const field = (label, color) => {
+      const row = document.createElement('div');
+      const content = document.createElement('div');
+      content.style.cssText = 'white-space:pre-wrap;background:' + color + ';padding:3px 6px;margin-bottom:6px;';
+      row.append(label, content);
+      words.append(row);
+      return { row, content };
+    };
+    const before = field('Before', '#fce8e8');
+    const after = field('After', '#e7f5e7');
+    const buttons = document.createElement('div');
+    buttons.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;margin-top:6px';
+    const button = label => {
+      const element = document.createElement('button');
+      element.type = 'button';
+      element.textContent = label;
+      buttons.append(element);
+      return element;
+    };
+    const previous = button('Previous');
+    const next = button('Next');
+    const accept = button('Accept');
+    const reject = button('Reject');
+    panel.append(title, words, buttons, status);
+    let changes = [];
+    let version;
+    let index = 0;
+
+    function display() {
+      const change = changes[index];
+      title.textContent = change ? 'Edit ' + (index + 1) + ' of ' + changes.length + ' · line ' + change.line
+        : 'No pending tracked edits in paragraphs';
+      for (const [side, value] of [[before, change?.before], [after, change?.after]]) {
+        side.row.hidden = !value;
+        side.content.textContent = value ?? '';
+      }
+      previous.disabled = !change || index === 0;
+      next.disabled = !change || index >= changes.length - 1;
+      accept.disabled = reject.disabled = !change;
+      buttons.hidden = !change;
+    }
+
+    function toggle(open) {
+      panel.hidden = !open;
+      tool.setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      title.textContent = 'Loading tracked edits…';
+      words.hidden = buttons.hidden = true;
+      status.textContent = '';
+      vscode.postMessage({ type: 'review', renderId });
+    }
+    tool.setAttribute('aria-expanded', 'false');
+    tool.onclick = () => toggle(panel.hidden);
+    panel.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        toggle(false);
+        tool.focus();
+      }
+    });
+    previous.onclick = () => { index--; display(); };
+    next.onclick = () => { index++; display(); };
+    function resolve(keepEdit) {
+      accept.disabled = reject.disabled = previous.disabled = next.disabled = true;
+      vscode.postMessage({ type: 'resolveChange', renderId, version, index, accept: keepEdit });
+    }
+    accept.onclick = () => resolve(true);
+    reject.onclick = () => resolve(false);
+    window.addEventListener('message', ({ data }) => {
+      if (data?.renderId !== renderId || data.type !== 'review' || panel.hidden) return;
+      changes = data.changes;
+      version = data.version;
+      index = Math.max(0, Math.min(data.index, changes.length - 1));
+      words.hidden = false;
+      status.textContent = data.status;
+      display();
+    });
+  }
+
   window.addEventListener('message', event => {
     const message = event.data;
     if (message?.renderId !== renderId) return;
@@ -490,6 +584,7 @@ function linkedPreview(renderId, options = {}) {
     toolbar.append(status);
     enableJump();
     const editApi = options.edit ? enableEditing(addTool) : undefined;
+    if (editApi) enableReview(addTool);
     if (options.comments) enableComments(addTool, editApi);
     const link = addTool('', '');
     const showLink = () => {

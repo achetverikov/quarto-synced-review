@@ -5,7 +5,7 @@ A VS Code extension for working on a Quarto (`.qmd`) or Markdown (`.md`) documen
 ## Installation
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/). Check that `quarto --version` works in your terminal.
-2. [Download Quarto Linked Preview 0.0.18](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.18.vsix).
+2. [Download Quarto Linked Preview 0.0.19](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.19.vsix).
 3. In VS Code, press **F1**, choose **Extensions: Install from VSIX…**, and select the downloaded file.
 
 ## Open a preview
@@ -44,6 +44,8 @@ To stop a render, click **■ Stop** in the preview, the stop icon in the source
 **Editing in the preview.** To edit just a sentence (or any part of a paragraph), select it and click **✎ Edit** in the bubble next to the selection (or on the toolbar): only the selected text becomes editable. To edit a whole paragraph, click **✎ Edit** on the toolbar (with nothing selected) and then the paragraph. Edit the text in place, then press Enter to apply (Esc cancels). The word-level difference is written to the source as tracked changes, in the CriticMarkup VS Code extension's style: `{~~old~>new~~}{>>AB<<}` for replaced words, `{--old--}{>>AB<<}` for deletions, `{++new++}{>>AB<<}` for additions. The paragraph's rendered text is lined up with its source first, and the edit is checked before it is offered (rejecting every change must give back the original paragraph, accepting them must give the text you typed). It is all or nothing, and it refuses, with the reason, any edit that touches inline R output, a citation or cross-reference, math, a comment, a highlight or text already marked as deleted. Changes inside your own pending `{++addition++}` (or the new half of a `{~~substitution~~}`) are made in place. Italic and bold markers around the text are kept, but formatting you type is not (plain text only). The **Editing** setting turns it off. Nothing is saved automatically: look at the edit, save, then rebuild.
 
 You can edit prose around inline and display equations. When the HTML shows CriticMarkup delimiters as literal text, select the surrounding prose to edit.
+
+**Accept or reject tracked edits.** Open **Review edits** in the linked preview toolbar. Use **Previous** and **Next** to review individual changes in the source paragraphs. **Accept** keeps the proposed wording and **Reject** restores the original. You can review several edits before clicking **Rebuild HTML** to save the source and refresh the page.
 
 Quarto needs R for documents with R chunks, and VS Code often starts without R on PATH. The extension finds it from, in order, **Quarto Linked Preview › R Path**, the R extension's settings (`r.rpath`, `r.rterm`, `r.executablePath`), PATH, and the usual Windows install folders, and the Output panel says which one it used.
 

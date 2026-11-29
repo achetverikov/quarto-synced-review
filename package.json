@@ -2,7 +2,7 @@
   "name": "quarto-linked-preview",
   "displayName": "Quarto Linked Preview",
   "description": "Preview rendered Quarto HTML beside its source with two-way heading sync.",
-  "version": "0.0.18",
+  "version": "0.0.19",
   "publisher": "local",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Other"],
@@ -67,7 +67,7 @@
         "quartoLinkedPreview.editing": {
           "type": "boolean",
           "default": true,
-          "description": "Edit paragraphs in the preview (pencil button on hover). Changes are written to the source as CriticMarkup: {~~old~>new~~}, {--deleted--}, {++added++}. Takes effect when the preview is next rendered."
+          "description": "Edit paragraphs and accept or reject pending CriticMarkup edits from the preview. Changes take effect in the HTML after you save and rebuild."
         },
         "quartoLinkedPreview.initials": {
           "type": "string",

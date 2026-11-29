@@ -6,6 +6,7 @@
 // comments, highlights, text already marked as deleted) is refused, never guessed.
 // Pure text in, edits out, so it can be tested without VS Code.
 const { lineTable, fenceClose, blockEnd } = require('./comments');
+const { readHeadings } = require('./headings');
 
 const OPAQUE = '\uE000';
 const DISPLAY_MATH = /^\$\$(?:\\[\s\S]|[^\\$]|\$(?!\$))*?\$\$/;
@@ -20,7 +21,7 @@ const collapse = text => text.replace(/\s+/g, ' ').trim();
 
 // The source of one paragraph as the reader sees it: one entry per visible character with
 // the span of source characters it came from and what it is (text, add, del, hl, opaque).
-function parseBlock(text, from, to) {
+function parseBlock(text, from, to, changes) {
   const model = { vis: '', s: [], e: [], kind: [] };
   const push = (char, s, e, kind) => {
     if (char === ' ' && model.vis.endsWith(' ')) return;
@@ -43,15 +44,23 @@ function parseBlock(text, from, to) {
       const char = text[k];
       const rest = text.slice(k, Math.min(end, k + 3));
       let close;
+      if (text.startsWith('<!--', k)) {
+        close = text.indexOf('-->', k + 4);
+        const next = close === -1 ? end : Math.min(end, close + 3);
+        opaque(k, next);
+        k = next;
+        continue;
+      }
       if (char === '{' && /^\{(\+\+|--|~~|==|>>)$/.test(rest)) {
         const delim = rest.slice(1);
         const closer = { '++': '++}', '--': '--}', '~~': '~~}', '==': '==}', '>>': '<<}' }[delim];
         close = text.indexOf(closer, k + 3);
         if (close !== -1 && close + 3 <= end) {
+          const start = k;
+          const sep = delim === '~~' ? text.indexOf('~>', k + 3) : -1;
           if (delim === '++') scan(k + 3, close, 'add');
           else if (delim === '--') scan(k + 3, close, 'del');
           else if (delim === '~~') {
-            const sep = text.indexOf('~>', k + 3);
             if (sep === -1 || sep > close) { scan(k + 3, close, 'del'); } else {
               scan(k + 3, sep, 'del');
               scan(sep + 2, close, 'add');
@@ -69,6 +78,13 @@ function parseBlock(text, from, to) {
                 k = note + 3;
               }
             } else if (delim !== '==') k = afterTag(k);
+          }
+          if (changes && kind === 'text' &&
+              (delim === '++' || delim === '--' || (delim === '~~' && sep > start && sep < close)) &&
+              !/\{(?:\+\+|--|~~|==|>>)/.test(text.slice(start + 3, close))) {
+            const before = delim === '++' ? '' : text.slice(start + 3, delim === '~~' ? sep : close);
+            const after = delim === '--' ? '' : text.slice(delim === '~~' ? sep + 2 : start + 3, close);
+            changes.push({ start, end: k, before, after });
           }
           continue;
         }
@@ -142,6 +158,18 @@ function parseBlock(text, from, to) {
     model.s.pop(); model.e.pop(); model.kind.pop();
   }
   return model;
+}
+
+function trackedChanges(text) {
+  const lines = lineTable(text);
+  const close = fenceClose(lines);
+  const changes = [];
+  for (const { kind, line } of readHeadings(text)) {
+    if (kind === 'p' && close[line] === undefined) {
+      parseBlock(text, lines[line].start, lines[blockEnd(lines, close, line)].end, changes);
+    }
+  }
+  return changes;
 }
 
 const acceptOf = model => Array.from(model.vis).filter((_, i) => model.kind[i] !== 'del').join('');
@@ -445,4 +473,4 @@ function planHighlight(text, headings, request, who, comment) {
   return { start, end, text: '{==' + selected + '==}' + note, placed: 'selection' };
 }
 
-module.exports = { planHighlight, planEdit, parseBlock, align, diffHunks, canon, collapse, acceptOf, rejectOf };
+module.exports = { planHighlight, planEdit, trackedChanges, parseBlock, align, diffHunks, canon, collapse, acceptOf, rejectOf };

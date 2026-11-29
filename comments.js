@@ -41,7 +41,7 @@ function fenceClose(lines) {
 function blockEnd(lines, close, from) {
   let end = from;
   while (end + 1 < lines.length && lines[end + 1].text.trim() && close[end + 1] === undefined &&
-      !/^:{3,}/.test(lines[end + 1].text)) end++;
+      !FENCE.test(lines[end + 1].text) && !/^:{3,}/.test(lines[end + 1].text)) end++;
   return end;
 }
 

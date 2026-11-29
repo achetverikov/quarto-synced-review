@@ -6,7 +6,7 @@ const fsSync = require('node:fs');
 const path = require('node:path');
 const { readHeadings } = require('./headings');
 const { planComment, snippet, lineTable, fenceClose, blockEnd } = require('./comments');
-const { planEdit, planHighlight } = require('./edits');
+const { planEdit, planHighlight, trackedChanges } = require('./edits');
 const { findRBin } = require('./rpath');
 const { createTracker, lineSplitter } = require('./progress');
 const { chooseSnapshot, remapHeadings } = require('./snapshots');
@@ -148,6 +148,8 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
   let renderedText; // the version of the source the page was rendered from
   let pending; // a loaded page waiting for an edit in the preview to finish
   let editingNow = false;
+  let review;
+  let resolvingChange = false;
   let linked = true; // the Link/Unlink button: scroll the source and the preview together
   const history = []; // recently saved versions of the source, oldest first
   const remember = text => {
@@ -217,6 +219,8 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       if (message.type === 'stop') stopRender();
       if (message.type === 'comment' && config().get('comments')) addComment(message);
       if (message.type === 'edit' && config().get('editing')) editParagraph(message);
+      if (message.type === 'review' && config().get('editing')) return sendReview();
+      if (message.type === 'resolveChange' && config().get('editing')) return resolveChange(message);
       if (message.type === 'goto' && typeof message.id === 'string') goToSource(message.id);
       if (message.type === 'editing') {
         editingNow = Boolean(message.value);
@@ -321,6 +325,49 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
 
   function setRendering(value, label) {
     if (!closed && ready) panel.webview.postMessage({ type: 'rendering', renderId, value, label });
+  }
+
+  function sendReview(index = 0, status = '') {
+    const { document } = source;
+    const changes = trackedChanges(document.getText());
+    review = { renderId, version: document.version, changes };
+    panel.webview.postMessage({
+      type: 'review', renderId, version: review.version, index, status,
+      changes: changes.map(({ start, before, after }) => ({
+        line: document.positionAt(start).line + 1, before, after
+      }))
+    });
+  }
+
+  async function resolveChange(message) {
+    const { index, version, accept } = message;
+    if (resolvingChange || !Number.isInteger(index) || typeof accept !== 'boolean') return;
+    const { document } = source;
+    const change = review?.changes[index];
+    if (!change || review.renderId !== renderId || version !== review.version || version !== document.version) {
+      sendReview(index, 'The source changed. Review the updated edit before applying it.');
+      return;
+    }
+    if (editingNow) {
+      sendReview(index, 'Finish editing the paragraph first.');
+      return;
+    }
+
+    resolvingChange = true;
+    try {
+      const { start, end, before, after } = change;
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(uri, new vscode.Range(document.positionAt(start), document.positionAt(end)), accept ? after : before);
+      if (!await vscode.workspace.applyEdit(edit)) throw new Error('VS Code could not update the tracked edit.');
+      if (!closed && message.renderId === renderId) {
+        sendReview(index, (accept ? 'Accepted.' : 'Rejected.') + ' Rebuild HTML to save and update the preview.');
+      }
+    } catch (error) {
+      if (!closed && message.renderId === renderId) sendReview(index, error.message);
+      showError(output, error);
+    } finally {
+      resolvingChange = false;
+    }
   }
 
   // The arrow in the preview: select that paragraph (or figure chunk) in the source editor.
