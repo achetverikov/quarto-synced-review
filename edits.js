@@ -8,6 +8,9 @@
 const { lineTable, fenceClose, blockEnd } = require('./comments');
 
 const OPAQUE = '\uE000';
+const DISPLAY_MATH = /^\$\$(?:\\[\s\S]|[^\\$]|\$(?!\$))*?\$\$/;
+const INLINE_MATH = /^\$(?![\s$])(?:\\[\s\S]|[^\\$])+?(?<=\S)\$(?!\d)/;
+const RAW_CHANGE = /\{(?:\+\+|-|~~|==|>>)|~>/;
 const CANON = {
   '\u2019': "'", '\u2018': "'", '\u201C': '"', '\u201D': '"',
   '\u2013': '-', '\u2014': '-', '\u2026': '.'
@@ -79,11 +82,12 @@ function parseBlock(text, from, to) {
           continue;
         }
       }
-      if (char === '$' && /\S/.test(text[k + 1] || '')) {
-        close = text.indexOf('$', k + 1);
-        if (close !== -1 && close < end && /\S/.test(text[close - 1])) {
-          opaque(k, close + 1);
-          k = close + 1;
+      if (char === '$') {
+        const pattern = text.startsWith('$$', k) ? DISPLAY_MATH : INLINE_MATH;
+        const math = text.slice(k, end).match(pattern);
+        if (math) {
+          opaque(k, k + math[0].length);
+          k += math[0].length;
           continue;
         }
       }
@@ -179,6 +183,21 @@ function align(vis, rendered) {
   }));
 }
 
+function alignBlock(model, rendered) {
+  try {
+    return align(model.vis, rendered);
+  } catch (error) {
+    if (!RAW_CHANGE.test(rendered)) throw error;
+    // Without a CriticMarkup filter, the preview can show delimiters and initials.
+    // Mask the marked text for matching, keeping its offsets for source validation.
+    const masked = model.vis.split('').map((char, i) =>
+      ['add', 'del', 'hl'].includes(model.kind[i]) ? OPAQUE : char
+    ).join('');
+    if (masked === model.vis) throw error;
+    return align(masked, rendered);
+  }
+}
+
 const TOKEN = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu;
 
 // Word-level differences between two strings: [{a, b, c, d}] meaning A[a,b) became B[c,d).
@@ -265,7 +284,7 @@ function planEdit(text, headings, request, who) {
   const A = canon(collapse(request.original));
   const B = canon(raw);
   if (A === B) return { edits: [], counts: {} };
-  const placed = align(model.vis, A);
+  const placed = alignBlock(model, A);
   const tag = /^[^\s:{}<]{1,8}$/.test(who || '') ? '{>>' + who + '<<}' : '';
   const counts = { replaced: 0, deleted: 0, added: 0, edited: 0 };
   const done = [];
@@ -404,7 +423,7 @@ function planHighlight(text, headings, request, who, comment) {
   while (b > a && rendered[b - 1] === ' ') b--;
   if (b <= a) return undefined;
   let placed;
-  try { placed = align(model.vis, rendered); } catch { return undefined; }
+  try { placed = alignBlock(model, rendered); } catch { return undefined; }
   const i = visIndexAt(placed, model.vis.length, a);
   const j = visIndexAt(placed, model.vis.length, b - 1);
   if (i === undefined || j === undefined || j < i) return undefined;
