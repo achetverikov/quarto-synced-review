@@ -605,6 +605,22 @@ function linkedPreview(renderId, options = {}) {
       showLink();
       vscode.postMessage({ type: 'link', renderId, value: linked });
     };
+    if (options.watch !== undefined) {
+      let watching = options.watch;
+      const watch = addTool('', '');
+      const showWatch = () => {
+        watch.textContent = watching ? '👁 Stop watching' : '👁 Watch';
+        watch.title = watching ? 'Stop rendering the document again whenever it changes on disk'
+          : 'Render the document again (with quarto preview) whenever it is saved';
+      };
+      showWatch();
+      watch.onclick = () => vscode.postMessage({ type: 'watch', renderId, value: !watching });
+      window.addEventListener('message', event => {
+        if (event.data?.renderId !== renderId || event.data.type !== 'watch') return;
+        watching = event.data.value;
+        showWatch();
+      });
+    }
     const rebuild = addTool('↻ Rebuild HTML', 'Render the document again');
     rebuild.onclick = () => {
       rebuild.disabled = true;

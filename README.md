@@ -5,7 +5,7 @@ A VS Code extension for working on a Quarto (`.qmd`) or Markdown (`.md`) documen
 ## Installation
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/). Check that `quarto --version` works in your terminal.
-2. [Download Quarto Linked Preview 0.0.20](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.20.vsix).
+2. [Download Quarto Linked Preview 0.0.21](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.21.vsix).
 3. In VS Code, press **F1**, choose **Extensions: Install from VSIX…**, and select the downloaded file.
 
 ## Open a preview
@@ -14,6 +14,7 @@ Open a saved `.qmd` or `.md` file, press **F1**, and choose one of these command
 
 - **Quarto Linked Preview: Open to the Side** renders the document and opens the result beside its source. Click **Rebuild HTML** to update the preview, or enable **Quarto Linked Preview › Render On Save** if this extension is the only renderer for that file.
 - **Quarto Linked Preview: Open Rendered HTML to the Side** opens an existing HTML file beside the source. For example, run `quarto render report.md --to html` and keep `report.html` beside `report.md`. The preview reloads when the HTML changes and loads its figures and other resources from the HTML folder and its subfolders.
+- **Quarto Linked Preview: Watch and Render on Save** opens the rendered HTML to the side and keeps it up to date: it runs `quarto preview --to html --no-serve` in the background, which renders the document when it starts and again whenever the source is saved, writing the `.html` beside the source. Click **👁 Watch** / **👁 Stop watching** in the preview to turn it on and off, or run **Quarto Linked Preview: Stop Watching**. Watching stops when the preview closes.
 
 ## Screenshots
 
@@ -34,6 +35,8 @@ Click **Edit** in the preview and press **Enter** to apply a change. The source 
 **Scroll sync survives edits.** The page's landmarks are matched to the source by their opening words, not by line number, so adding or deleting lines above a paragraph, or tracking a change at the start of one, does not throw the sync off. The extension also keeps the recently saved versions of the source and, when another process rewrites the HTML, uses the version that fits the page best. A paragraph whose opening words were rewritten and cannot be paired with certainty is left out of the sync until the next rebuild. If the HTML is replaced while you are editing in the preview, the reload waits until you finish.
 
 **Rebuild HTML** is available in the preview, the source editor title bar, and the command palette. It saves the source and runs `quarto render --to html`. In **Open Rendered HTML to the Side** mode, the rendered-HTML pane reloads after the file is written. In **Open to the Side** mode, it renders a temporary HTML file that the extension removes after loading.
+
+**While watching**, renders show the same progress, and a failed render (for example, an error in an R chunk) leaves the previous page in place and reports the error. Quarto re-renders when the document itself changes, not when a file it reads (such as a sourced R script) changes; click **Rebuild HTML** for that. While watching, Rebuild restarts `quarto preview`, so it never runs a second render beside it, and **■ Stop** stops the render and watching. Do not run another renderer on the same document at the same time.
 
 To stop a render, click **■ Stop** in the preview, the stop icon in the source editor title bar, or **Cancel** on the progress notification. You can also run **Quarto Linked Preview: Stop Rendering**. This stops Quarto and any R process it started. Quarto may leave intermediate files such as `*_files` or `.knit.md` beside the document.
 

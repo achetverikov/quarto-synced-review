@@ -2,7 +2,7 @@
   "name": "quarto-linked-preview",
   "displayName": "Quarto Linked Preview",
   "description": "Preview rendered Quarto HTML beside its source with two-way heading sync.",
-  "version": "0.0.20",
+  "version": "0.0.21",
   "publisher": "local",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Other"],
@@ -20,6 +20,14 @@
       {
         "command": "quartoLinkedPreview.openRenderedHtml",
         "title": "Quarto Linked Preview: Open Rendered HTML to the Side"
+      },
+      {
+        "command": "quartoLinkedPreview.watch",
+        "title": "Quarto Linked Preview: Watch and Render on Save"
+      },
+      {
+        "command": "quartoLinkedPreview.stopWatching",
+        "title": "Quarto Linked Preview: Stop Watching"
       },
       {
         "command": "quartoLinkedPreview.rebuild",

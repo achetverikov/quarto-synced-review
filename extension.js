@@ -42,10 +42,13 @@ async function activate(context) {
     return result;
   }
 
+  // Also stops a render by Watch (and with it, watching).
   function stopRender() {
-    if (!activeRender) return output.appendLine(stamp() + 'No render is running.');
-    output.appendLine(stamp() + 'Stopping the render.');
-    activeRender.abort();
+    const watched = current?.stopWatchRender();
+    if (activeRender) {
+      output.appendLine(stamp() + 'Stopping the render.');
+      activeRender.abort();
+    } else if (!watched) output.appendLine(stamp() + 'No render is running.');
   }
 
   // Normal `quarto render --to html`: writes the .html beside the source, as the document's
@@ -84,9 +87,11 @@ async function activate(context) {
     await rebuildHtml(uri).catch(error => showError(output, error));
   }
 
-  function open(useRenderedHtml = false) {
+  // watch: also start quarto preview, which re-renders the HTML when the source changes.
+  function open(useRenderedHtml = false, watch = false) {
     const editor = vscode.window.activeTextEditor;
     if (!isPreviewSource(editor?.document)) {
+      if (watch && current?.renderedFile) return current.startWatch(); // e.g. the preview has focus
       vscode.window.showInformationMessage('Open a saved .qmd or .md file in the source editor first.');
       return;
     }
@@ -95,6 +100,7 @@ async function activate(context) {
     if (current?.uri.toString() === uri.toString() && current.renderedFile === renderedFile) {
       // Already open: just show it. Rebuild renders again.
       current.panel.reveal(undefined, true);
+      if (watch) current.startWatch();
       current.loadIfEmpty();
       return;
     }
@@ -104,6 +110,7 @@ async function activate(context) {
     session.panel.onDidDispose(() => {
       if (current === session) current = undefined;
     });
+    if (watch) session.startWatch();
     session.refresh();
   }
 
@@ -113,6 +120,8 @@ async function activate(context) {
     vscode.commands.registerCommand('quartoLinkedPreview.rebuild', rebuildCommand),
     vscode.commands.registerCommand('quartoLinkedPreview.stop', stopRender),
     vscode.commands.registerCommand('quartoLinkedPreview.openRenderedHtml', () => open(true)),
+    vscode.commands.registerCommand('quartoLinkedPreview.watch', () => open(true, true)),
+    vscode.commands.registerCommand('quartoLinkedPreview.stopWatching', () => current?.stopWatch()),
     { dispose: () => current?.panel.dispose() }
   );
 }
@@ -218,6 +227,7 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       if (message?.renderId !== renderId) return;
       if (message.type === 'rebuild') rebuild();
       if (message.type === 'stop') stopRender();
+      if (message.type === 'watch' && renderedFile) message.value ? startWatch() : stopWatch();
       if (message.type === 'comment' && config().get('comments')) addComment(message);
       if (message.type === 'edit' && config().get('editing')) editParagraph(message);
       if (message.type === 'review' && config().get('editing')) return sendReview();
@@ -241,6 +251,8 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       if (message.type === 'ready') {
         ready = true;
         panel.webview.postMessage({ type: 'headings', renderId, headings: renderedHeadings });
+        showWatch(); // in case Watch changed while the page was loading
+        if (watch?.rendering) setRendering(true, watch.label);
       }
       if (message.type === 'anchors' && Array.isArray(message.ids)) {
         matched = new Set(message.ids);
@@ -285,6 +297,7 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
   panel.onDidDispose(() => {
     closed = true;
     clearTimeout(reloadTimer);
+    stopWatch();
     // Let an active render finish so its knitr subprocess can clean up before the next render.
     listeners.forEach(listener => listener.dispose());
   });
@@ -293,8 +306,8 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
     if (renderedFile) {
       const html = await fs.readFile(renderedFile, 'utf8').catch(error => {
         if (error.code === 'ENOENT') {
-          throw new Error('No HTML file at ' + renderedFile + '. Render ' + path.basename(fileName) +
-            ' to HTML to start the linked preview.');
+          throw Object.assign(new Error('No HTML file at ' + renderedFile + '. Render ' + path.basename(fileName) +
+            ' to HTML to start the linked preview.'), { missing: true });
         }
         throw error;
       });
@@ -331,6 +344,91 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
 
   function setRendering(value, label) {
     if (!closed && ready) panel.webview.postMessage({ type: 'rendering', renderId, value, label });
+  }
+
+  // Watch: `quarto preview` re-renders the document whenever it changes on disk and writes
+  // the .html beside it, and the file watcher above reloads the pane. Rendered-HTML mode only.
+  let watch; // { child, stopping, rendering, label }
+  function showWatch() {
+    if (!closed && ready && renderedFile) panel.webview.postMessage({ type: 'watch', renderId, value: Boolean(watch) });
+  }
+
+  function startWatch() {
+    if (watch || closed || !renderedFile) return;
+    const child = spawnQuarto(uri, ['preview', fileName, '--to', 'html', '--no-serve', '--no-browser'], output);
+    const state = watch = { child, stopping: false, rendering: false, label: '' };
+    output.appendLine(stamp() + 'Watching ' + fileName + ' with quarto preview.');
+    showWatch();
+    let feed, report, finish; // progress of the render now running
+    function endRender(failed) {
+      if (!state.rendering) return;
+      state.rendering = false;
+      finish();
+      setRendering(false);
+      vscode.commands.executeCommand('setContext', 'quartoLinkedPreview.rendering', false);
+      if (failed && !state.stopping) {
+        showError(output, new Error('The render failed; the preview still shows the previous HTML.'));
+      }
+    }
+    // Each render starts with "processing file:" (knitr) or "pandoc" (Markdown) and ends with
+    // "Output created:"; a failed knitr render ends with R's "Execution halted".
+    const split = lineSplitter(line => {
+      if (/^processing file:/.test(line) || (!state.rendering && /^pandoc\b/.test(line))) {
+        endRender(false);
+        state.rendering = true;
+        feed = createTracker(fsSync.readFileSync(fileName, 'utf8'));
+        const done = new Promise(resolve => { finish = resolve; });
+        vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Quarto' },
+          progress => { report = progress; return done; });
+        vscode.commands.executeCommand('setContext', 'quartoLinkedPreview.rendering', true);
+        state.label = 'Starting…';
+        setRendering(true, state.label);
+      }
+      if (!state.rendering) return;
+      if (/^Output created:/.test(line)) return endRender(false);
+      if (/^(Execution halted|ERROR\b)/.test(line)) return endRender(true);
+      const progress = feed(line);
+      if (progress) {
+        state.label = progress.label;
+        report?.report({ message: progress.label });
+        setRendering(true, progress.label);
+      }
+    });
+    child.stderr.setEncoding('utf8').on('data', chunk => {
+      output.append(chunk);
+      split(chunk);
+    });
+    child.once('error', error => {
+      state.stopping = true; // could not start Quarto: no second message on close
+      if (watch === state) watch = undefined;
+      showError(output, error);
+      showWatch();
+    });
+    child.once('close', code => {
+      endRender(false);
+      if (watch === state) watch = undefined;
+      if (state.stopping) output.appendLine(stamp() + 'Stopped watching.');
+      else showError(output, new Error('quarto preview exited' + (code === null ? '' : ' with code ' + code) +
+        '; watching stopped.'));
+      showWatch();
+    });
+  }
+
+  function stopWatch() {
+    const state = watch;
+    if (!state) return Promise.resolve();
+    watch = undefined;
+    state.stopping = true;
+    showWatch();
+    return killQuarto(state.child);
+  }
+
+  // The Stop button during a render by Watch: stop it, which also stops watching.
+  function stopWatchRender() {
+    if (!watch?.rendering) return false;
+    output.appendLine(stamp() + 'Stopping the render and watching.');
+    stopWatch();
+    return true;
   }
 
   function sendReview(index = 0, status = '') {
@@ -483,6 +581,13 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
   // source (the file watcher then reloads the pane); otherwise refresh() already renders.
   async function rebuild() {
     if (closed) return;
+    if (watch) {
+      // Restart quarto preview, which renders on start: this stops a render in progress
+      // and also picks up changes to files the document reads, such as sourced R scripts.
+      await stopWatch();
+      if (source.document.isDirty) await source.document.save();
+      return startWatch();
+    }
     if (source.document.isDirty) await source.document.save();
     if (!renderedFile) return refresh();
     setRendering(true);
@@ -564,7 +669,10 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
         `font-src ${resourceSource}https: data:; media-src ${resourceSource}https: data: blob:; ` +
         'connect-src https:; frame-src https:; worker-src blob:;">' +
         '<script>(' + bridge + ')(' + renderId + ',' +
-        JSON.stringify({ comments: config().get('comments'), edit: config().get('editing'), linked }) +
+        JSON.stringify({
+          comments: config().get('comments'), edit: config().get('editing'), linked,
+          watch: renderedFile ? Boolean(watch) : undefined
+        }) +
         ');</script>'
       );
       const firstLoad = displayedHtml === undefined;
@@ -575,6 +683,12 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
         ', comments ' + (config().get('comments') ? 'on' : 'off') + ').');
     } catch (error) {
       if (!closed && !queued) {
+        if (error.missing && watch) {
+          // The file watcher loads the page once quarto preview has written it.
+          panel.webview.html = '<!doctype html><body><p>Waiting for quarto preview to render ' +
+            path.basename(fileName) + '…</p></body>';
+          return;
+        }
         showError(output, error);
         setRendering(false);
         if (!ready) {
@@ -597,7 +711,7 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
     if (displayedHtml === undefined && !busy) refresh();
   }
 
-  return { uri, panel, renderedFile, refresh, rebuild, loadIfEmpty };
+  return { uri, panel, renderedFile, refresh, rebuild, loadIfEmpty, startWatch, stopWatch, stopWatchRender };
 }
 
 function quartoCommand(uri) {
@@ -617,31 +731,41 @@ function rSettings(uri) {
   ].map(([source, value]) => ({ source, value }));
 }
 
-// Runs Quarto in the document's folder, streaming its messages to the output channel.
+// Starts Quarto in the document's folder. Its messages come on stderr.
+function spawnQuarto(uri, args, output) {
+  // Quarto needs Rscript on PATH; VS Code often starts without it.
+  const env = { ...process.env };
+  const rBin = findRBin(env, rSettings(uri));
+  if (rBin) {
+    env[rBin.pathKey] = rBin.dir + path.delimiter + (env[rBin.pathKey] || '');
+    output.appendLine('Using R from ' + rBin.dir + ' (' + rBin.source + ')');
+  }
+  // Elsewhere Quarto gets its own process group, so the whole group can be killed.
+  const child = spawn(quartoCommand(uri), args, {
+    cwd: path.dirname(uri.fsPath), env, windowsHide: true, detached: process.platform !== 'win32'
+  });
+  child.stdout.resume();
+  return child;
+}
+
+// Kills Quarto with the R process it started; resolves once it has exited.
+function killQuarto(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  const exited = new Promise(resolve => child.once('close', resolve));
+  if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+  else process.kill(-child.pid, 'SIGTERM');
+  return exited;
+}
+
+// Runs Quarto, streaming its messages to the output channel.
 // onProgress({ label, fraction }) is called as knitr works through the chunks.
 // Aborting signal kills Quarto with the R process it started and rejects with error.stopped.
 function runQuarto(uri, args, output, onProgress, signal) {
   return new Promise((resolve, reject) => {
     const stopped = () => Object.assign(new Error('Render stopped.'), { stopped: true });
     if (signal?.aborted) return reject(stopped());
-    // Quarto needs Rscript on PATH; VS Code often starts without it.
-    const env = { ...process.env };
-    const rBin = findRBin(env, rSettings(uri));
-    if (rBin) {
-      env[rBin.pathKey] = rBin.dir + path.delimiter + (env[rBin.pathKey] || '');
-      output.appendLine('Using R from ' + rBin.dir + ' (' + rBin.source + ')');
-    }
-    const windows = process.platform === 'win32';
-    // Elsewhere Quarto gets its own process group, so the whole group can be killed.
-    const child = spawn(quartoCommand(uri), args, {
-      cwd: path.dirname(uri.fsPath), env, windowsHide: true, detached: !windows
-    });
-    signal?.addEventListener('abort', () => {
-      if (child.exitCode !== null) return;
-      if (windows) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-      else process.kill(-child.pid, 'SIGTERM');
-    }, { once: true });
-    child.stdout.resume();
+    const child = spawnQuarto(uri, args, output);
+    signal?.addEventListener('abort', () => killQuarto(child), { once: true });
     let outputFile;
     const feed = createTracker(fsSync.readFileSync(uri.fsPath, 'utf8'));
     const split = lineSplitter(line => {
