@@ -2,8 +2,9 @@
   "name": "quarto-synced-review",
   "displayName": "Quarto Synced Review",
   "description": "Edit, comment on and review tracked changes in the rendered Quarto HTML, which scrolls in sync with its source.",
-  "version": "0.0.28",
-  "publisher": "local",
+  "version": "0.0.29",
+  "publisher": "AndreyChetverikov",
+  "icon": "images/icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",

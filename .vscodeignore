@@ -4,3 +4,4 @@
 docs/**
 *.vsix
 debug.log
+images/icon.svg
