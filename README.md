@@ -10,6 +10,7 @@ https://github.com/user-attachments/assets/51bc2434-1849-413e-b352-86b2c240d9f9
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/).
 2. [Download Quarto Synced Review 0.0.27](https://github.com/achetverikov/quarto-synced-review/raw/refs/heads/main/quarto-synced-review-0.0.27.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
+3. Optional, but the two work best together: install [CriticMarkup VSC-plus](https://marketplace.visualstudio.com/items?itemName=juancastillov.criticmarkup-vsc-plus). It colors tracked changes and comments in the source and accepts or rejects them there, while this extension shows them on the rendered page.
 
 ## Use
 
@@ -28,7 +29,7 @@ Quarto is taken from the Quarto extension's settings, PATH or, in Positron, Posi
 
 ## Tracked changes and comments
 
-Documents with [CriticMarkup](https://fletcher.github.io/MultiMarkdown-6/syntax/critic.html) (`{++added++}`, `{--deleted--}`, `{~~old~>new~~}`, `{==highlight==}{>>comment<<}`) are rendered with the extension's `criticmarkup.lua` filter, unless their YAML sets up a filter of its own. Pandoc's `~~strikeout~~` and `~subscript~` are then off for that document. HTML rendered outside the extension does not get the filter.
+Documents with [CriticMarkup](https://fletcher.github.io/MultiMarkdown-6/syntax/critic.html) (`{++added++}`, `{--deleted--}`, `{~~old~>new~~}`, `{==highlight==}{>>comment<<}`) are rendered with the extension's `criticmarkup.lua` filter, unless their YAML sets up a filter of its own. Pandoc's `~~strikeout~~` and `~subscript~` are then off for that document. HTML rendered outside the extension does not get the filter. With [CriticMarkup VSC-plus](https://marketplace.visualstudio.com/items?itemName=juancastillov.criticmarkup-vsc-plus) installed, the same changes are colored in the source too.
 
 ![The abstract and background of a manuscript: substitutions, an addition, a deletion and a highlighted passage with a comment in CriticMarkup in the source, and the same changes in color in the preview](docs/media/tracked-changes.webp)
 
