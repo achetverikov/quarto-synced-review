@@ -17,9 +17,9 @@ function isPreviewSource(document) {
 }
 
 async function activate(context) {
-  const output = vscode.window.createOutputChannel('Quarto Linked Preview');
+  const output = vscode.window.createOutputChannel('Quarto Synced Review');
   const bridge = await fs.readFile(path.join(context.extensionPath, 'preview.js'), 'utf8');
-  output.appendLine('Quarto Linked Preview ' + context.extension.packageJSON.version + ' started.');
+  output.appendLine('Quarto Synced Review ' + context.extension.packageJSON.version + ' started.');
   const filter = path.join(context.extensionPath, 'criticmarkup.lua');
   const extraArgs = fileName => criticArgs(fileName, filter);
   let current;
@@ -31,12 +31,12 @@ async function activate(context) {
     const result = renderQueue.then(async () => {
       const controller = new AbortController();
       activeRender = controller;
-      vscode.commands.executeCommand('setContext', 'quartoLinkedPreview.rendering', true);
+      vscode.commands.executeCommand('setContext', 'quartoSyncedReview.rendering', true);
       try {
         return await render(controller.signal);
       } finally {
         activeRender = undefined;
-        vscode.commands.executeCommand('setContext', 'quartoLinkedPreview.rendering', false);
+        vscode.commands.executeCommand('setContext', 'quartoSyncedReview.rendering', false);
       }
     });
     renderQueue = result.catch(() => {});
@@ -117,11 +117,11 @@ async function activate(context) {
 
   context.subscriptions.push(
     output,
-    vscode.commands.registerCommand('quartoLinkedPreview.open', () => open()),
-    vscode.commands.registerCommand('quartoLinkedPreview.rebuild', rebuildCommand),
-    vscode.commands.registerCommand('quartoLinkedPreview.stop', stopRender),
-    vscode.commands.registerCommand('quartoLinkedPreview.watch', () => open(true)),
-    vscode.commands.registerCommand('quartoLinkedPreview.stopWatching', () => current?.stopWatch()),
+    vscode.commands.registerCommand('quartoSyncedReview.open', () => open()),
+    vscode.commands.registerCommand('quartoSyncedReview.rebuild', rebuildCommand),
+    vscode.commands.registerCommand('quartoSyncedReview.stop', stopRender),
+    vscode.commands.registerCommand('quartoSyncedReview.watch', () => open(true)),
+    vscode.commands.registerCommand('quartoSyncedReview.stopWatching', () => current?.stopWatch()),
     { dispose: () => current?.panel.dispose() }
   );
 }
@@ -133,7 +133,7 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
   const renderedFile = path.join(path.dirname(fileName), path.parse(fileName).name + '.html');
   const resourceRoot = vscode.Uri.file(path.dirname(renderedFile));
   const panel = vscode.window.createWebviewPanel(
-    'quartoLinkedPreview', path.basename(fileName) + ' • Preview',
+    'quartoSyncedReview', path.basename(fileName) + ' • Preview',
     { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
     { enableScripts: true, localResourceRoots: [resourceRoot], retainContextWhenHidden: true }
   );
@@ -170,7 +170,7 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
     if (history.length > 30) history.shift();
   };
   if (!source.document.isDirty) remember(source.document.getText());
-  const config = () => vscode.workspace.getConfiguration('quartoLinkedPreview', uri);
+  const config = () => vscode.workspace.getConfiguration('quartoSyncedReview', uri);
 
   function sourceEditor() {
     const editors = vscode.window.visibleTextEditors.filter(
@@ -371,7 +371,7 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
       state.rendering = false;
       finish();
       setRendering(false);
-      vscode.commands.executeCommand('setContext', 'quartoLinkedPreview.rendering', false);
+      vscode.commands.executeCommand('setContext', 'quartoSyncedReview.rendering', false);
       if (failed && !state.stopping) {
         showError(output, new Error('The render failed; the preview still shows the previous HTML.'));
       }
@@ -386,7 +386,7 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
         const done = new Promise(resolve => { finish = resolve; });
         vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Quarto' },
           progress => { report = progress; return done; });
-        vscode.commands.executeCommand('setContext', 'quartoLinkedPreview.rendering', true);
+        vscode.commands.executeCommand('setContext', 'quartoSyncedReview.rendering', true);
         state.label = 'Starting…';
         setRendering(true, state.label);
       }
@@ -522,7 +522,7 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
     if (!who) {
       who = (await vscode.window.showInputBox({
         title: 'Your initials for CriticMarkup changes and comments',
-        prompt: 'Saved in the quartoLinkedPreview.initials setting. Leave empty to continue without initials.',
+        prompt: 'Saved in the quartoSyncedReview.initials setting. Leave empty to continue without initials.',
         ignoreFocusOut: true
       }))?.trim() ?? '';
       if (who) await config().update('initials', who, vscode.ConfigurationTarget.Global);
@@ -623,7 +623,7 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
       showError(output, error);
       if (displayedHtml === undefined && !closed) {
         panel.webview.html = say(error.stopped ? 'Render stopped. Run the Open command again to render.'
-          : 'Could not render ' + path.basename(fileName) + '. See Quarto Linked Preview in Output.');
+          : 'Could not render ' + path.basename(fileName) + '. See Quarto Synced Review in Output.');
       }
     } finally {
       rebuilding = false;
@@ -710,7 +710,7 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
           return;
         }
         showError(output, error);
-        if (!ready) panel.webview.html = say('Could not open the preview. See Quarto Linked Preview in Output.');
+        if (!ready) panel.webview.html = say('Could not open the preview. See Quarto Synced Review in Output.');
       }
     } finally {
       busy = false;
@@ -737,7 +737,7 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
 // off, as they would take {~~old~>new~~} apart before the filter sees it. The reader options
 // go in as metadata: `--from` on the command line bypasses Quarto's own reader and fails.
 function criticArgs(fileName, filter) {
-  if (!vscode.workspace.getConfiguration('quartoLinkedPreview', vscode.Uri.file(fileName)).get('criticMarkup')) return [];
+  if (!vscode.workspace.getConfiguration('quartoSyncedReview', vscode.Uri.file(fileName)).get('criticMarkup')) return [];
   const text = fsSync.readFileSync(fileName, 'utf8');
   if (!/\{(?:\+\+|--|~~|==|>>)/.test(text)) return [];
   const yaml = text.match(/^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)?.[1] ?? '';
@@ -748,7 +748,7 @@ function criticArgs(fileName, filter) {
 // The Quarto to run: this extension's setting, the Quarto extension's, Quarto on PATH, and
 // last the copy that Positron ships (VS Code has none).
 function quartoCommand(uri) {
-  const set = vscode.workspace.getConfiguration('quartoLinkedPreview', uri).get('quartoPath').trim() ||
+  const set = vscode.workspace.getConfiguration('quartoSyncedReview', uri).get('quartoPath').trim() ||
     vscode.workspace.getConfiguration('quarto', uri).get('path', '').trim();
   if (set) return set;
   const exe = process.platform === 'win32' ? 'quarto.exe' : 'quarto';
@@ -763,7 +763,7 @@ function chooseR(uri, env, output) {
   const platform = { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.platform];
   const r = vscode.workspace.getConfiguration('r', uri);
   const settings = [
-    ['quartoLinkedPreview.rPath', vscode.workspace.getConfiguration('quartoLinkedPreview', uri).get('rPath')],
+    ['quartoSyncedReview.rPath', vscode.workspace.getConfiguration('quartoSyncedReview', uri).get('rPath')],
     ['r.rpath.' + platform, r.get('rpath.' + platform)],
     ['r.rterm.' + platform, r.get('rterm.' + platform)],
     ['r.executablePath', r.get('executablePath')]
@@ -837,7 +837,7 @@ const stamp = () => '[' + new Date().toLocaleTimeString() + '] ';
 function showError(output, error) {
   output.appendLine(error.message);
   if (error.stopped) return; // the user asked for it
-  vscode.window.showErrorMessage('Quarto Linked Preview: ' + error.message, 'Show Output')
+  vscode.window.showErrorMessage('Quarto Synced Review: ' + error.message, 'Show Output')
     .then(action => { if (action) output.show(true); });
 }
 

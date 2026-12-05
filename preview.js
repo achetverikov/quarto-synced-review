@@ -1,4 +1,4 @@
-function linkedPreview(renderId, options = {}) {
+function syncedReview(renderId, options = {}) {
   const vscode = acquireVsCodeApi();
   let anchors = [];
   let scrollAnchors = [];

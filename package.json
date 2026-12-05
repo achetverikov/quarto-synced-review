@@ -1,12 +1,12 @@
 {
-  "name": "quarto-linked-preview",
-  "displayName": "Quarto Linked Preview",
-  "description": "Preview rendered Quarto HTML beside its source with two-way heading sync.",
-  "version": "0.0.26",
+  "name": "quarto-synced-review",
+  "displayName": "Quarto Synced Review",
+  "description": "Edit, comment on and review tracked changes in the rendered Quarto HTML, which scrolls in sync with its source.",
+  "version": "0.0.27",
   "publisher": "local",
   "repository": {
     "type": "git",
-    "url": "https://github.com/achetverikov/vscode_quarto_sideviewer_extension"
+    "url": "https://github.com/achetverikov/quarto-synced-review"
   },
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Other"],
@@ -18,71 +18,71 @@
   "contributes": {
     "commands": [
       {
-        "command": "quartoLinkedPreview.open",
-        "title": "Quarto Linked Preview: Open to the Side"
+        "command": "quartoSyncedReview.open",
+        "title": "Quarto Synced Review: Open to the Side"
       },
       {
-        "command": "quartoLinkedPreview.watch",
-        "title": "Quarto Linked Preview: Watch and Render on Save"
+        "command": "quartoSyncedReview.watch",
+        "title": "Quarto Synced Review: Watch and Render on Save"
       },
       {
-        "command": "quartoLinkedPreview.stopWatching",
-        "title": "Quarto Linked Preview: Stop Watching"
+        "command": "quartoSyncedReview.stopWatching",
+        "title": "Quarto Synced Review: Stop Watching"
       },
       {
-        "command": "quartoLinkedPreview.rebuild",
-        "title": "Quarto Linked Preview: Rebuild HTML",
+        "command": "quartoSyncedReview.rebuild",
+        "title": "Quarto Synced Review: Rebuild HTML",
         "icon": "$(refresh)"
       },
       {
-        "command": "quartoLinkedPreview.stop",
-        "title": "Quarto Linked Preview: Stop Rendering",
+        "command": "quartoSyncedReview.stop",
+        "title": "Quarto Synced Review: Stop Rendering",
         "icon": "$(debug-stop)"
       }
     ],
     "menus": {
       "editor/title": [
         {
-          "command": "quartoLinkedPreview.rebuild",
-          "when": "resourceScheme == file && resourceExtname =~ /^\\.(qmd|md)$/i && !quartoLinkedPreview.rendering",
+          "command": "quartoSyncedReview.rebuild",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(qmd|md)$/i && !quartoSyncedReview.rendering",
           "group": "navigation"
         },
         {
-          "command": "quartoLinkedPreview.stop",
-          "when": "resourceScheme == file && resourceExtname =~ /^\\.(qmd|md)$/i && quartoLinkedPreview.rendering",
+          "command": "quartoSyncedReview.stop",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(qmd|md)$/i && quartoSyncedReview.rendering",
           "group": "navigation"
         }
       ]
     },
     "configuration": {
-      "title": "Quarto Linked Preview",
+      "title": "Quarto Synced Review",
       "properties": {
-        "quartoLinkedPreview.quartoPath": {
+        "quartoSyncedReview.quartoPath": {
           "type": "string",
           "default": "",
           "description": "Path to the Quarto executable. If empty, the Quarto extension's quarto.path is used, then Quarto on PATH, then the Quarto that comes with Positron."
         },
-        "quartoLinkedPreview.rPath": {
+        "quartoSyncedReview.rPath": {
           "type": "string",
           "default": "",
           "description": "The R for Quarto to use (passed as QUARTO_R): the R installation folder, its bin folder, or the R, Rterm or Rscript file. If empty, the R extension's settings (r.rpath, r.rterm, r.executablePath) are used; without those, Quarto finds R itself."
         },
-        "quartoLinkedPreview.comments": {
+        "quartoSyncedReview.comments": {
           "type": "boolean",
           "default": true,
           "description": "Select text in the preview to add a CriticMarkup comment ({==text==}{>>AB: comment<<}) at that place in the source. Takes effect when the preview is next rendered."
         },
-        "quartoLinkedPreview.editing": {
+        "quartoSyncedReview.editing": {
           "type": "boolean",
           "default": true,
           "description": "Edit paragraphs and accept or reject pending CriticMarkup edits from the preview. Changes take effect in the HTML after you save and rebuild."
         },
-        "quartoLinkedPreview.criticMarkup": {
+        "quartoSyncedReview.criticMarkup": {
           "type": "boolean",
           "default": true,
           "description": "Render CriticMarkup ({++added++}, {--deleted--}, {~~old~>new~~}, {==highlight==}, {>>comment<<}) with the extension's filter when the document contains it and its YAML does not set up a CriticMarkup filter. Pandoc's ~~strikeout~~ and ~subscript~ syntax is then off for that document."
         },
-        "quartoLinkedPreview.initials": {
+        "quartoSyncedReview.initials": {
           "type": "string",
           "default": "",
           "description": "Initials put in front of comments added from the preview. Asked for the first time you comment."

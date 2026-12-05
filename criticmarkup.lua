@@ -10,7 +10,7 @@
 --
 -- Only active for HTML output; other formats are left untouched.
 --
--- Quarto Linked Preview adds this filter (with Pandoc's ~~strikeout~~ and ~subscript~
+-- Quarto Synced Review adds this filter (with Pandoc's ~~strikeout~~ and ~subscript~
 -- syntax turned off) to documents that contain CriticMarkup but do not set up a filter
 -- for it themselves. The preview's view switch hides .cm-del/.cm-add/.cm-note/.cm-gap.
 
@@ -279,7 +279,7 @@ function Pandoc(doc)
   -- walk() on the document covers both the body and metadata (e.g. a YAML abstract)
   doc = doc:walk({ Inlines = process })
   -- The styles go into the body: quarto.doc.include_text() does nothing when this filter
-  -- is given with -L (as Quarto Linked Preview does), since it runs after Quarto has
+  -- is given with -L (as Quarto Synced Review does), since it runs after Quarto has
   -- collected the header includes.
   if mode == "show" then doc.blocks:insert(1, pandoc.RawBlock("html", CSS)) end
   return doc

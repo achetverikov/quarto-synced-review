@@ -1,30 +1,30 @@
-# Quarto Linked Preview
+# Quarto Synced Review
 
 Work on a Quarto (`.qmd`) or Markdown (`.md`) document beside its rendered HTML. The two panes scroll together, and from the preview you can jump to the source, edit text, add comments and review tracked changes.
 
 https://github.com/user-attachments/assets/69ad3c3a-9553-44aa-bb8b-28796ed5fcb2
 
-![A manuscript's Methods section: the Quarto source with a figure and a numbered equation on the left, and the same section rendered in the linked preview on the right](docs/media/linked-preview.webp)
+![A manuscript's Methods section: the Quarto source with a figure and a numbered equation on the left, and the same section rendered in the synced preview on the right](docs/media/synced-review.webp)
 
 ## Installation
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/).
-2. [Download Quarto Linked Preview 0.0.26](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.26.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
+2. [Download Quarto Synced Review 0.0.27](https://github.com/achetverikov/quarto-synced-review/raw/refs/heads/main/quarto-synced-review-0.0.27.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
 
 ## Use
 
 Open a saved `.qmd` or `.md` file, press **F1** and choose:
 
-- **Quarto Linked Preview: Open to the Side** shows `<name>.html` beside the source, rendering it first if it does not exist. The preview reloads whenever the HTML changes, whoever renders it.
-- **Quarto Linked Preview: Watch and Render on Save** also re-renders on every save (with `quarto preview`). **👁 Watch** in the preview turns this on and off.
+- **Quarto Synced Review: Open to the Side** shows `<name>.html` beside the source, rendering it first if it does not exist. The preview reloads whenever the HTML changes, whoever renders it.
+- **Quarto Synced Review: Watch and Render on Save** also re-renders on every save (with `quarto preview`). **👁 Watch** in the preview turns this on and off.
 
 In the preview:
 
 - **Scroll** either pane and the other follows. Headings, paragraphs, figures and equations are matched by their text, so adding lines above them does not break the sync. Near the end of the document both panes move to their end together. **🔗 Unlink** turns it off.
 - **Hover** a paragraph and click **←** to select it in the source.
-- **↻ Rebuild HTML** (also in the editor title bar) saves and renders the document; **■ Stop** cancels. Render messages appear in **Output → Quarto Linked Preview**.
+- **↻ Rebuild HTML** (also in the editor title bar) saves and renders the document; **■ Stop** cancels. Render messages appear in **Output → Quarto Synced Review**.
 
-Quarto is taken from the Quarto extension's settings, PATH or, in Positron, Positron's own copy; **Quarto Linked Preview › Quarto Path** overrides this. Quarto finds R by itself; to use a particular R, set **› R Path** (the R extension's `r.rpath` is used too).
+Quarto is taken from the Quarto extension's settings, PATH or, in Positron, Positron's own copy; **Quarto Synced Review › Quarto Path** overrides this. Quarto finds R by itself; to use a particular R, set **› R Path** (the R extension's `r.rpath` is used too).
 
 ## Tracked changes and comments
 
