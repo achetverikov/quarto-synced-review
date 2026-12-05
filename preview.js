@@ -569,7 +569,7 @@ function linkedPreview(renderId, options = {}) {
     select.title = 'Show the tracked changes and comments, the text with all changes accepted, ' +
       'or the text before the changes';
     select.style.cssText = 'padding:2px 4px;font:inherit;color:#222;background:#f3f3f3;' +
-      'border:1px solid #aaa;border-radius:4px;cursor:pointer';
+      'border:1px solid #aaa;border-radius:4px;cursor:pointer;opacity:.85';
     [['all', 'All markup'], ['final', 'Final'], ['original', 'Original']].forEach(([value, label]) =>
       select.append(new Option(label, value)));
     const show = () => {
@@ -636,7 +636,7 @@ function linkedPreview(renderId, options = {}) {
   document.addEventListener('DOMContentLoaded', () => {
     const toolbar = document.createElement('div');
     toolbar.style.cssText = 'position:fixed;top:8px;right:8px;z-index:2147483647;display:flex;' +
-      'align-items:center;gap:6px;font:12px system-ui,sans-serif;opacity:.85';
+      'align-items:center;gap:6px;font:12px system-ui,sans-serif';
     const status = document.createElement('span');
     status.style.cssText = 'display:none;padding:3px 8px;color:#222;background:#fff8c5;' +
       'border:1px solid #c9a800;border-radius:4px';
@@ -653,7 +653,7 @@ function linkedPreview(renderId, options = {}) {
       tool.textContent = label;
       tool.title = title;
       tool.style.cssText = 'padding:3px 9px;font:inherit;color:#222;background:#f3f3f3;' +
-        'border:1px solid #aaa;border-radius:4px;cursor:pointer';
+        'border:1px solid #aaa;border-radius:4px;cursor:pointer;opacity:.85';
       tool.onmousedown = event => event.preventDefault(); // keep the text selection
       toolbar.append(tool);
       return tool;

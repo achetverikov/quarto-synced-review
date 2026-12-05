@@ -1,0 +1,6 @@
+.git/**
+.gitignore
+.vscodeignore
+docs/**
+*.vsix
+debug.log

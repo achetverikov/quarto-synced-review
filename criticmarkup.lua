@@ -273,10 +273,12 @@ end
 function Pandoc(doc)
   local m = doc.meta.criticmarkup
   if m then mode = pandoc.utils.stringify(m) end
-  if mode ~= "accept" and mode ~= "reject" then
-    mode = "show"
-    quarto.doc.include_text("in-header", CSS)
-  end
+  if mode ~= "accept" and mode ~= "reject" then mode = "show" end
   -- walk() on the document covers both the body and metadata (e.g. a YAML abstract)
-  return doc:walk({ Inlines = process })
+  doc = doc:walk({ Inlines = process })
+  -- The styles go into the body: quarto.doc.include_text() does nothing when this filter
+  -- is given with -L (as Quarto Linked Preview does), since it runs after Quarto has
+  -- collected the header includes.
+  if mode == "show" then doc.blocks:insert(1, pandoc.RawBlock("html", CSS)) end
+  return doc
 end
