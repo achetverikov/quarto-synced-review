@@ -2,6 +2,8 @@
 
 Work on a Quarto (`.qmd`) or Markdown (`.md`) document beside its rendered HTML. The two panes scroll together, and from the preview you can jump to the source, edit text, add comments and review tracked changes.
 
+https://github.com/user-attachments/assets/69ad3c3a-9553-44aa-bb8b-28796ed5fcb2
+
 ![A manuscript's Methods section: the Quarto source with a figure and a numbered equation on the left, and the same section rendered in the linked preview on the right](docs/media/linked-preview.webp)
 
 ## Installation
