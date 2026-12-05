@@ -142,7 +142,17 @@ function linkedPreview(renderId, options = {}) {
     vscode.postMessage({ type: 'anchors', renderId, ids: scrollAnchors.map(anchor => anchor.id) });
   }
 
-  function reveal({ id, nextId, fraction = 0 }) {
+  // The end of the document: as the source nears its end, move towards the end of the page
+  // (bottom, from 0 to 1; see endZone in extension.js). Here, over the last screen, or half the
+  // scroll range in a short page.
+  const maxScroll = () => document.documentElement.scrollHeight - window.innerHeight;
+  function nearEnd() {
+    const zone = Math.min(window.innerHeight, maxScroll() / 2);
+    const bottom = zone > 0 ? Math.max(0, Math.min(1, 1 - (maxScroll() - window.scrollY) / zone)) : 0;
+    return Math.round(bottom * 100) / 100;
+  }
+
+  function reveal({ id, nextId, fraction = 0, bottom = 0 }) {
     const index = id ? scrollAnchors.findIndex(anchor => anchor.id === id) : -1;
     if (id && index === -1) return;
     const next = scrollAnchors[index + 1];
@@ -152,7 +162,8 @@ function linkedPreview(renderId, options = {}) {
       if (next && next.id === nextId) y += fraction * (top(next.element) - y);
       y -= offset;
     }
-    lastKey = (id || '') + ':' + fraction;
+    if (bottom > 0) y += Math.min(1, bottom) * (maxScroll() - y);
+    lastKey = (id || '') + ':' + fraction + ':' + bottom;
     ignoreScrollUntil = performance.now() + 160;
     window.scrollTo({ top: y, behavior: 'instant' });
   }
@@ -504,6 +515,43 @@ function linkedPreview(renderId, options = {}) {
     let changes = [];
     let version;
     let index = 0;
+    let note = ''; // whether the page could show the last accepted or rejected change
+    let marked = [];
+
+    // The rendered spans of each change in a paragraph, in order: [deleted, added] for a
+    // substitution (criticmarkup.lua marks both with cm-sub; with another filter, a deletion
+    // right before an addition counts as one), [span] for an addition or a deletion. Changes
+    // inside other markup are not counted, as in trackedChanges() in edits.js.
+    function changesIn(block) {
+      const spans = Array.from(block.querySelectorAll('.cm-add, .cm-del'))
+        .filter(span => !span.parentElement.closest('.cm-add, .cm-del, .cm-hl, .cm-note'));
+      const marksSubs = Boolean(document.querySelector('.cm-sub'));
+      const groups = [];
+      for (let i = 0; i < spans.length; i++) {
+        const [span, following] = [spans[i], spans[i + 1]];
+        const pair = span.classList.contains('cm-del') && following?.classList.contains('cm-add') &&
+          (marksSubs ? span.classList.contains('cm-sub') && following.classList.contains('cm-sub')
+            : span.nextSibling === following);
+        groups.push(pair ? [span, following] : [span]);
+        if (pair) i++;
+      }
+      return groups;
+    }
+    // The spans of a change sent by the extension, if the page has them as the source says.
+    function spansOf(change) {
+      const block = change && scrollAnchors.find(anchor => anchor.id === change.id)?.element;
+      const group = block && changesIn(block)[change.ordinal];
+      if (!group) return undefined;
+      const text = kind => alnum(group.filter(span => span.classList.contains(kind))
+        .map(span => span.textContent).join(''));
+      return text('cm-del') === alnum(change.before) && text('cm-add') === alnum(change.after) ? group : undefined;
+    }
+
+    function mark(group) {
+      marked.forEach(span => { span.style.outline = ''; });
+      marked = group || [];
+      marked.forEach(span => { span.style.outline = '2px solid #e8590c'; span.style.outlineOffset = '1px'; });
+    }
 
     function display() {
       const change = changes[index];
@@ -517,12 +565,24 @@ function linkedPreview(renderId, options = {}) {
       next.disabled = !change || index >= changes.length - 1;
       accept.disabled = reject.disabled = !change;
       buttons.hidden = !change;
+      // Show the change on the page (the source follows when linked) and select it in the source.
+      const group = spansOf(change);
+      mark(group);
+      if (group) {
+        // In the Final or Original view one half (or all) of the change is hidden.
+        const shownSpan = group.find(span => span.getClientRects().length) || group[0].parentElement;
+        const box = shownSpan.getBoundingClientRect();
+        if (box.top < 60 || box.bottom > window.innerHeight - 40) {
+          window.scrollTo({ top: window.scrollY + box.top - window.innerHeight / 3, behavior: 'instant' });
+        }
+      }
+      if (change) vscode.postMessage({ type: 'reviewFocus', renderId, version, index, shown: Boolean(group) });
     }
 
     function toggle(open) {
       panel.hidden = !open;
       tool.setAttribute('aria-expanded', String(open));
-      if (!open) return;
+      if (!open) return mark();
       title.textContent = 'Loading tracked edits…';
       words.hidden = buttons.hidden = true;
       status.textContent = '';
@@ -545,12 +605,27 @@ function linkedPreview(renderId, options = {}) {
     accept.onclick = () => resolve(true);
     reject.onclick = () => resolve(false);
     window.addEventListener('message', ({ data }) => {
-      if (data?.renderId !== renderId || data.type !== 'review' || panel.hidden) return;
+      if (data?.renderId !== renderId || panel.hidden) return;
+      // An accepted change keeps its added text and loses its deleted text; a rejected one
+      // the other way round. The page matches the source until the next render replaces it.
+      if (data.type === 'resolved') {
+        const group = spansOf(data);
+        if (group) {
+          mark();
+          group.forEach(span => {
+            if (span.classList.contains(data.accept ? 'cm-add' : 'cm-del')) span.replaceWith(...span.childNodes);
+            else span.remove();
+          });
+        }
+        note = group ? 'Save the source to keep it.' : 'Rebuild HTML to show it in the preview.';
+      }
+      if (data.type !== 'review') return;
       changes = data.changes;
       version = data.version;
       index = Math.max(0, Math.min(data.index, changes.length - 1));
       words.hidden = false;
-      status.textContent = data.status;
+      status.textContent = [data.status, data.status && note].filter(Boolean).join(' ');
+      note = '';
       display();
     });
   }
@@ -624,11 +699,12 @@ function linkedPreview(renderId, options = {}) {
       }
       fraction = Math.round(fraction * 100) / 100;
       const id = index === -1 ? '' : scrollAnchors[index].id;
-      const key = id + ':' + fraction;
+      const bottom = nearEnd();
+      const key = id + ':' + fraction + ':' + bottom;
       if (key === lastKey) return;
       lastKey = key;
       vscode.postMessage({
-        type: 'section', renderId, id, nextId: scrollAnchors[index + 1]?.id, fraction
+        type: 'section', renderId, id, nextId: scrollAnchors[index + 1]?.id, fraction, bottom
       });
     });
   }, { passive: true });

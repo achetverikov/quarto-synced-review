@@ -2,7 +2,7 @@
   "name": "quarto-linked-preview",
   "displayName": "Quarto Linked Preview",
   "description": "Preview rendered Quarto HTML beside its source with two-way heading sync.",
-  "version": "0.0.25",
+  "version": "0.0.26",
   "publisher": "local",
   "repository": {
     "type": "git",

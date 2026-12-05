@@ -192,10 +192,12 @@ end
 
 local render
 
-local function span(class, items, author)
+-- `sub` marks both halves of a substitution (class cm-sub), so the preview can tell one from
+-- a deletion followed by an addition when it counts the changes in a paragraph.
+local function span(class, items, author, sub)
   local attrs = {}
   if author then attrs[#attrs + 1] = { "title", author } end
-  return pandoc.Span(render(items), pandoc.Attr("", { class }, attrs))
+  return pandoc.Span(render(items), pandoc.Attr("", sub and { class, "cm-sub" } or { class }, attrs))
 end
 
 -- Split "JC: text" into author and text inlines.
@@ -244,8 +246,8 @@ render = function(items)
         if k == "A" then out[#out + 1] = span("cm-add", x.content, x.author)
         elseif k == "D" then out[#out + 1] = span("cm-del", x.content, x.author)
         elseif k == "S" then
-          out[#out + 1] = span("cm-del", x.old, x.author)
-          out[#out + 1] = span("cm-add", x.new, x.author)
+          out[#out + 1] = span("cm-del", x.old, x.author, true)
+          out[#out + 1] = span("cm-add", x.new, x.author, true)
         elseif k == "H" then
           out[#out + 1] = span("cm-hl", x.content)
           if x.note then

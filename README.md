@@ -7,7 +7,7 @@ Work on a Quarto (`.qmd`) or Markdown (`.md`) document beside its rendered HTML.
 ## Installation
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/).
-2. [Download Quarto Linked Preview 0.0.25](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.25.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
+2. [Download Quarto Linked Preview 0.0.26](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.26.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
 
 ## Use
 
@@ -18,7 +18,7 @@ Open a saved `.qmd` or `.md` file, press **F1** and choose:
 
 In the preview:
 
-- **Scroll** either pane and the other follows. Headings, paragraphs, figures and equations are matched by their text, so adding lines above them does not break the sync. **🔗 Unlink** turns it off.
+- **Scroll** either pane and the other follows. Headings, paragraphs, figures and equations are matched by their text, so adding lines above them does not break the sync. Near the end of the document both panes move to their end together. **🔗 Unlink** turns it off.
 - **Hover** a paragraph and click **←** to select it in the source.
 - **↻ Rebuild HTML** (also in the editor title bar) saves and renders the document; **■ Stop** cancels. Render messages appear in **Output → Quarto Linked Preview**.
 
@@ -50,11 +50,11 @@ Documents with [CriticMarkup](https://fletcher.github.io/MultiMarkdown-6/syntax/
 
 ![After Apply, the source shows the change as a CriticMarkup substitution of "seemingly is" by "appears to be", and a notification offers to show it or rebuild](docs/media/edit-added.webp)
 
-**Review.** **Review edits** steps through the tracked changes; **Accept** or **Reject** each one.
+**Review.** **Review edits** steps through the tracked changes, showing each one on the page and selecting it in the source. **Accept** or **Reject** updates both panes at once.
 
 ![The Review edits panel showing edit 5 of 6, with the text before and after and the Previous, Next, Accept and Reject buttons](docs/media/review-edits.webp)
 
-Comments, edits and reviews change the source without saving it: save and rebuild to see them in the preview. The **Comments**, **Editing** and **CriticMarkup** settings turn these features off.
+Comments, edits and reviews change the source without saving it. Save and rebuild to see new comments and edits in the preview. The **Comments**, **Editing** and **CriticMarkup** settings turn these features off.
 
 ## Limitations
 

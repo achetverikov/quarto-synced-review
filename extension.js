@@ -206,15 +206,33 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
     return { current, next, fraction, key: (current?.id || '') + ':' + fraction };
   }
 
+  // The end of the document can take more room in one pane than in the other (a figure is
+  // one line in the source), so lining up the tops would leave the end out of view in one of
+  // them. Over the last stretch before the end (one screen, or half the scroll range in a short
+  // document), both panes blend from lining up their tops towards their own end: `bottom` goes
+  // from 0 to 1 when the last line comes into view. The preview does the same on its side.
+  function endZone(editor) {
+    const ranges = editor.visibleRanges;
+    const span = ranges.length ? Math.max(1, ranges.at(-1).end.line - ranges[0].start.line + 1) : 1;
+    const maxTop = Math.max(0, editor.document.lineCount - span); // the top line with the last line at the bottom
+    return { maxTop, zone: Math.min(span, maxTop / 2) };
+  }
+  function nearEnd(editor, topLine) {
+    const { maxTop, zone } = endZone(editor);
+    const bottom = zone > 0 ? Math.max(0, Math.min(1, 1 - (maxTop - topLine) / zone)) : 0;
+    return Math.round(bottom * 100) / 100;
+  }
+
   function sendPosition(editor) {
     if (!editor || !ready || !linked || Date.now() < ignoreEditorUntil) return;
     const position = editor.visibleRanges[0]?.start ?? editor.selection.active;
     const line = position.line + position.character / (editor.document.lineAt(position.line).text.length + 1);
     const { current, next, fraction, key } = locate(editor, line);
-    if (key === lastKey) return;
-    lastKey = key;
+    const bottom = nearEnd(editor, line);
+    if (key + ':' + bottom === lastKey) return;
+    lastKey = key + ':' + bottom;
     panel.webview.postMessage({
-      type: 'reveal', renderId, id: current?.id || '', nextId: next?.id, fraction
+      type: 'reveal', renderId, id: current?.id || '', nextId: next?.id, fraction, bottom
     });
   }
 
@@ -240,6 +258,7 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
       if (message.type === 'edit' && config().get('editing')) editParagraph(message);
       if (message.type === 'review' && config().get('editing')) return sendReview();
       if (message.type === 'resolveChange' && config().get('editing')) return resolveChange(message);
+      if (message.type === 'reviewFocus' && config().get('editing')) return focusChange(message);
       if (message.type === 'goto' && typeof message.id === 'string') goToSource(message.id);
       if (message.type === 'view' && ['all', 'final', 'original'].includes(message.value)) view = message.value;
       if (message.type === 'editing') {
@@ -277,14 +296,19 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
         if (heading && next && next.line > heading.line) {
           line += message.fraction * (next.line - heading.line);
         }
+        if (message.bottom > 0) line += Math.min(1, message.bottom) * (endZone(editor).maxTop - line);
         const wraps = editor.visibleRanges[0]?.start.character > 0 ||
           vscode.workspace.getConfiguration('editor', editor.document).get('wordWrap', 'off') !== 'off';
         const topLine = wraps ? Math.floor(line) : Math.round(line);
         const length = editor.document.lineAt(topLine).text.length;
         const column = wraps ? Math.min(length, Math.round((line - topLine) * (length + 1))) : 0;
-        lastKey = locate(editor, line).key;
+        lastKey = locate(editor, line).key + ':' + nearEnd(editor, line);
         ignoreEditorUntil = Date.now() + 160;
-        editor.revealRange(new vscode.Range(topLine, column, topLine, column), vscode.TextEditorRevealType.AtTop);
+        // The page at its end: show the last line. (maxTop is counted in lines, which wrap
+        // differently in different parts of the document, so it is only close.)
+        const last = editor.document.lineCount - 1;
+        if (message.bottom >= 1) editor.revealRange(new vscode.Range(last, 0, last, 0), vscode.TextEditorRevealType.Default);
+        else editor.revealRange(new vscode.Range(topLine, column, topLine, column), vscode.TextEditorRevealType.AtTop);
       }
     })
   ];
@@ -413,16 +437,33 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
     return true;
   }
 
+  // Each change goes with the page landmark of its paragraph and its place among the paragraph's
+  // changes, so the preview can show it and, once it is resolved, update the page.
   function sendReview(index = 0, status = '') {
     const { document } = source;
-    const changes = trackedChanges(document.getText());
+    const text = document.getText();
+    const changes = trackedChanges(text);
+    const paragraphs = new Map(viewHeadings(text).filter(h => h.kind === 'p').map(h => [h.line, h.id]));
+    changes.forEach(change => { change.id = paragraphs.get(change.paragraph); });
     review = { renderId, version: document.version, changes };
     panel.webview.postMessage({
       type: 'review', renderId, version: review.version, index, status,
-      changes: changes.map(({ start, before, after }) => ({
-        line: document.positionAt(start).line + 1, before, after
+      changes: changes.map(({ start, before, after, id, ordinal }) => ({
+        line: document.positionAt(start).line + 1, before, after, id, ordinal
       }))
     });
+  }
+
+  // The change shown in the review panel: select it in the source, and bring it into view
+  // unless the preview has scrolled to it and the source follows.
+  function focusChange({ index, version, shown }) {
+    const { document } = source;
+    const change = review?.changes[index];
+    const editor = sourceEditor();
+    if (!change || !editor || version !== review.version || version !== document.version) return;
+    const range = new vscode.Range(document.positionAt(change.start), document.positionAt(change.end));
+    editor.selection = new vscode.Selection(range.start, range.end);
+    if (!shown || !linked) editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   }
 
   async function resolveChange(message) {
@@ -446,7 +487,9 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
       edit.replace(uri, new vscode.Range(document.positionAt(start), document.positionAt(end)), accept ? after : before);
       if (!await vscode.workspace.applyEdit(edit)) throw new Error('VS Code could not update the tracked edit.');
       if (!closed && message.renderId === renderId) {
-        sendReview(index, (accept ? 'Accepted.' : 'Rejected.') + ' Rebuild HTML to save and update the preview.');
+        // The page applies it too, if it can find the change there.
+        panel.webview.postMessage({ type: 'resolved', renderId, id: change.id, ordinal: change.ordinal, before, after, accept });
+        sendReview(index, accept ? 'Accepted.' : 'Rejected.');
       }
     } catch (error) {
       if (!closed && message.renderId === renderId) sendReview(index, error.message);

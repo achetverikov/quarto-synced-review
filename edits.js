@@ -79,12 +79,15 @@ function parseBlock(text, from, to, changes) {
               }
             } else if (delim !== '==') k = afterTag(k);
           }
-          if (changes && kind === 'text' &&
-              (delim === '++' || delim === '--' || (delim === '~~' && sep > start && sep < close)) &&
-              !/\{(?:\+\+|--|~~|==|>>)/.test(text.slice(start + 3, close))) {
+          // Every change at the paragraph's top level is listed, so that its place among them
+          // matches its place among the changes the filter renders; only the simple ones
+          // (no markup inside, a substitution with its ~>) can be reviewed.
+          if (changes && kind === 'text' && (delim === '++' || delim === '--' || delim === '~~')) {
+            const reviewable = (delim !== '~~' || (sep > start && sep < close)) &&
+              !/\{(?:\+\+|--|~~|==|>>)/.test(text.slice(start + 3, close));
             const before = delim === '++' ? '' : text.slice(start + 3, delim === '~~' ? sep : close);
             const after = delim === '--' ? '' : text.slice(delim === '~~' ? sep + 2 : start + 3, close);
-            changes.push({ start, end: k, before, after });
+            changes.push(reviewable ? { start, end: k, before, after, reviewable } : { reviewable });
           }
           continue;
         }
@@ -166,7 +169,12 @@ function trackedChanges(text) {
   const changes = [];
   for (const { kind, line } of readHeadings(text)) {
     if (kind === 'p' && close[line] === undefined) {
-      parseBlock(text, lines[line].start, lines[blockEnd(lines, close, line)].end, changes);
+      const found = [];
+      parseBlock(text, lines[line].start, lines[blockEnd(lines, close, line)].end, found);
+      // paragraph: the line the paragraph starts on; ordinal: the change's place in it
+      found.forEach((change, ordinal) => {
+        if (change.reviewable) changes.push({ ...change, paragraph: line, ordinal });
+      });
     }
   }
   return changes;
