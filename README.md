@@ -7,7 +7,7 @@ Work on a Quarto (`.qmd`) or Markdown (`.md`) document beside its rendered HTML.
 ## Installation
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/).
-2. [Download Quarto Linked Preview 0.0.24](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.24.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
+2. [Download Quarto Linked Preview 0.0.25](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.25.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
 
 ## Use
 
@@ -22,7 +22,7 @@ In the preview:
 - **Hover** a paragraph and click **←** to select it in the source.
 - **↻ Rebuild HTML** (also in the editor title bar) saves and renders the document; **■ Stop** cancels. Render messages appear in **Output → Quarto Linked Preview**.
 
-If Quarto or R is not found, set **Quarto Linked Preview › Quarto Path** or **› R Path**. Otherwise R is taken from the R extension's settings, PATH or the usual Windows install folders.
+Quarto is taken from the Quarto extension's settings, PATH or, in Positron, Positron's own copy; **Quarto Linked Preview › Quarto Path** overrides this. Quarto finds R by itself; to use a particular R, set **› R Path** (the R extension's `r.rpath` is used too).
 
 ## Tracked changes and comments
 

@@ -2,7 +2,7 @@
   "name": "quarto-linked-preview",
   "displayName": "Quarto Linked Preview",
   "description": "Preview rendered Quarto HTML beside its source with two-way heading sync.",
-  "version": "0.0.24",
+  "version": "0.0.25",
   "publisher": "local",
   "repository": {
     "type": "git",
@@ -60,12 +60,12 @@
         "quartoLinkedPreview.quartoPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the Quarto executable. If empty, use the official extension's Quarto path or find Quarto on PATH."
+          "description": "Path to the Quarto executable. If empty, the Quarto extension's quarto.path is used, then Quarto on PATH, then the Quarto that comes with Positron."
         },
         "quartoLinkedPreview.rPath": {
           "type": "string",
           "default": "",
-          "description": "Folder containing Rscript (or the R, Rterm or Rscript file), put in front of PATH when Quarto runs. If empty, the R extension's settings (r.rpath, r.rterm, r.executablePath) are used, then PATH, then the usual Windows install folders."
+          "description": "The R for Quarto to use (passed as QUARTO_R): the R installation folder, its bin folder, or the R, Rterm or Rscript file. If empty, the R extension's settings (r.rpath, r.rterm, r.executablePath) are used; without those, Quarto finds R itself."
         },
         "quartoLinkedPreview.comments": {
           "type": "boolean",

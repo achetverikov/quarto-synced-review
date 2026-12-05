@@ -6,7 +6,7 @@ const path = require('node:path');
 const { readHeadings } = require('./headings');
 const { planComment, snippet, lineTable, fenceClose, blockEnd } = require('./comments');
 const { planEdit, planHighlight, trackedChanges } = require('./edits');
-const { findRBin } = require('./rpath');
+const { rscriptIn } = require('./rpath');
 const { createTracker, lineSplitter } = require('./progress');
 const { chooseSnapshot, remapHeadings } = require('./snapshots');
 const { resolveResources } = require('./resources');
@@ -702,34 +702,48 @@ function criticArgs(fileName, filter) {
   return [...(/^from:/m.test(yaml) ? [] : ['-M', 'from:markdown-strikeout-subscript']), '-L', filter];
 }
 
+// The Quarto to run: this extension's setting, the Quarto extension's, Quarto on PATH, and
+// last the copy that Positron ships (VS Code has none).
 function quartoCommand(uri) {
-  return vscode.workspace.getConfiguration('quartoLinkedPreview', uri).get('quartoPath').trim() ||
-    vscode.workspace.getConfiguration('quarto', uri).get('path', '').trim() || 'quarto';
+  const set = vscode.workspace.getConfiguration('quartoLinkedPreview', uri).get('quartoPath').trim() ||
+    vscode.workspace.getConfiguration('quarto', uri).get('path', '').trim();
+  if (set) return set;
+  const exe = process.platform === 'win32' ? 'quarto.exe' : 'quarto';
+  const onPath = (process.env.PATH || '').split(path.delimiter).some(dir => dir && fsSync.existsSync(path.join(dir, exe)));
+  const bundled = path.join(vscode.env.appRoot, 'quarto', 'bin', exe);
+  return !onPath && fsSync.existsSync(bundled) ? bundled : 'quarto';
 }
 
-// Where VS Code settings say R is: this extension's rPath first, then the R extension's.
-function rSettings(uri) {
+// The R that VS Code settings name, given to Quarto as QUARTO_R: this extension's rPath first,
+// then the R extension's. Without one, Quarto finds R itself.
+function chooseR(uri, env, output) {
   const platform = { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.platform];
   const r = vscode.workspace.getConfiguration('r', uri);
-  return [
+  const settings = [
     ['quartoLinkedPreview.rPath', vscode.workspace.getConfiguration('quartoLinkedPreview', uri).get('rPath')],
     ['r.rpath.' + platform, r.get('rpath.' + platform)],
     ['r.rterm.' + platform, r.get('rterm.' + platform)],
     ['r.executablePath', r.get('executablePath')]
-  ].map(([source, value]) => ({ source, value }));
+  ];
+  for (const [source, value] of settings) {
+    if (!value?.trim()) continue;
+    const rscript = rscriptIn(value, env);
+    if (rscript) {
+      output.appendLine('Using R from ' + rscript + ' (' + source + ')');
+      return rscript;
+    }
+    output.appendLine('Ignoring ' + source + ': no Rscript at ' + value);
+  }
 }
 
 // Starts Quarto in the document's folder. Its messages come on stderr.
 function spawnQuarto(uri, args, output) {
-  // Quarto needs Rscript on PATH; VS Code often starts without it.
   const env = { ...process.env };
-  const rBin = findRBin(env, rSettings(uri));
-  if (rBin) {
-    env[rBin.pathKey] = rBin.dir + path.delimiter + (env[rBin.pathKey] || '');
-    output.appendLine('Using R from ' + rBin.dir + ' (' + rBin.source + ')');
-  }
-  // Elsewhere Quarto gets its own process group, so the whole group can be killed.
-  const child = spawn(quartoCommand(uri), args, {
+  const rscript = chooseR(uri, env, output);
+  if (rscript) env.QUARTO_R = rscript;
+  const quarto = quartoCommand(uri);
+  if (quarto !== 'quarto') output.appendLine('Using Quarto from ' + quarto);  // Elsewhere Quarto gets its own process group, so the whole group can be killed.
+  const child = spawn(quarto, args, {
     cwd: path.dirname(uri.fsPath), env, windowsHide: true, detached: process.platform !== 'win32'
   });
   child.stdout.resume();
