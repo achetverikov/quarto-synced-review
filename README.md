@@ -9,7 +9,7 @@ https://github.com/user-attachments/assets/51bc2434-1849-413e-b352-86b2c240d9f9
 ## Installation
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/).
-2. [Download Quarto Synced Review 0.0.27](https://github.com/achetverikov/quarto-synced-review/raw/refs/heads/main/quarto-synced-review-0.0.27.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
+2. [Download Quarto Synced Review 0.0.28](https://github.com/achetverikov/quarto-synced-review/raw/refs/heads/main/quarto-synced-review-0.0.28.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
 3. Optional, but the two work best together: install [CriticMarkup VSC-plus](https://marketplace.visualstudio.com/items?itemName=juancastillov.criticmarkup-vsc-plus). It colors tracked changes and comments in the source and accepts or rejects them there, while this extension shows them on the rendered page.
 
 ## Use
@@ -53,7 +53,7 @@ Documents with [CriticMarkup](https://fletcher.github.io/MultiMarkdown-6/syntax/
 
 ![After Apply, the source shows the change as a CriticMarkup substitution of "seemingly is" by "appears to be", and a notification offers to show it or rebuild](docs/media/edit-added.webp)
 
-**Review.** **Review edits** steps through the tracked changes, showing each one on the page and selecting it in the source. **Accept** or **Reject** updates both panes at once.
+**Review.** **Review edits** steps through the tracked changes, outlining each one on the page and in the source. **Accept** or **Reject** updates both panes at once.
 
 ![The Review edits panel showing edit 5 of 6, with the text before and after and the Previous, Next, Accept and Reject buttons](docs/media/review-edits.webp)
 

@@ -576,13 +576,16 @@ function syncedReview(renderId, options = {}) {
           window.scrollTo({ top: window.scrollY + box.top - window.innerHeight / 3, behavior: 'instant' });
         }
       }
-      if (change) vscode.postMessage({ type: 'reviewFocus', renderId, version, index, shown: Boolean(group) });
+      vscode.postMessage({ type: 'reviewFocus', renderId, version, index: change ? index : -1, shown: Boolean(group) });
     }
 
     function toggle(open) {
       panel.hidden = !open;
       tool.setAttribute('aria-expanded', String(open));
-      if (!open) return mark();
+      if (!open) {
+        vscode.postMessage({ type: 'reviewFocus', renderId, index: -1 });
+        return mark();
+      }
       title.textContent = 'Loading tracked edits…';
       words.hidden = buttons.hidden = true;
       status.textContent = '';

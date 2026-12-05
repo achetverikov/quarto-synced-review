@@ -454,14 +454,19 @@ function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs)
     });
   }
 
-  // The change shown in the review panel: select it in the source, and bring it into view
-  // unless the preview has scrolled to it and the source follows.
+  // The change shown in the review panel: outline and select it in the source, and bring it into
+  // view unless the preview has scrolled to it and the source follows. An index without a change
+  // (the panel closed or no edits left) clears the outline.
+  const reviewMark = vscode.window.createTextEditorDecorationType({ outline: '2px solid #e8590c', borderRadius: '3px' });
+  listeners.push(reviewMark);
   function focusChange({ index, version, shown }) {
     const { document } = source;
     const change = review?.changes[index];
     const editor = sourceEditor();
+    editor?.setDecorations(reviewMark, []);
     if (!change || !editor || version !== review.version || version !== document.version) return;
     const range = new vscode.Range(document.positionAt(change.start), document.positionAt(change.end));
+    editor.setDecorations(reviewMark, [range]);
     editor.selection = new vscode.Selection(range.start, range.end);
     if (!shown || !linked) editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   }
