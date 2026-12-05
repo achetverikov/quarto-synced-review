@@ -9,7 +9,7 @@ https://github.com/user-attachments/assets/fe5320cd-1f69-4262-a5b1-76bdbe0c9b67
 ## Installation
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/).
-2. [Download Quarto Synced Review 0.0.29](https://github.com/achetverikov/quarto-synced-review/raw/refs/heads/main/quarto-synced-review-0.0.29.vsix), press **F1** in VS Code, choose **Extensions: Install from VSIX…** and select the file.
+2. Install [Quarto Synced Review](https://marketplace.visualstudio.com/items?itemName=AndreyChetverikov.quarto-synced-review) from the Marketplace, or search for it in the Extensions view. In Positron, [download the .vsix](https://github.com/achetverikov/quarto-synced-review/raw/refs/heads/main/quarto-synced-review-0.0.29.vsix), press **F1**, choose **Extensions: Install from VSIX…** and select the file.
 3. Optional, but the two work best together: install [CriticMarkup VSC-plus](https://marketplace.visualstudio.com/items?itemName=juancastillov.criticmarkup-vsc-plus). It colors tracked changes and comments in the source and accepts or rejects them there, while this extension shows them on the rendered page.
 
 ## Use
