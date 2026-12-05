@@ -78,7 +78,8 @@ function readHeadings(source) {
     }
     const divId = raw.match(/^:{3,}\s*\{#([\w-]+)/)?.[1];
     if (divId) headings.push({ id: divId, label: divId, line, kind: 'id' });
-    const startsBlock = line === 0 || !lines[line - 1].trim();
+    // A paragraph also starts right after a code fence or a div fence (:::).
+    const startsBlock = line === 0 || !lines[line - 1].trim() || /^ {0,3}(?:\x60{3,}|~{3,}|:{3,})/.test(lines[line - 1]);
 
     let text = raw;
     if (inComment) {

@@ -5,16 +5,15 @@ A VS Code extension for working on a Quarto (`.qmd`) or Markdown (`.md`) documen
 ## Installation
 
 1. Install VS Code 1.85 or later and the [Quarto CLI](https://quarto.org/docs/get-started/). Check that `quarto --version` works in your terminal.
-2. [Download Quarto Linked Preview 0.0.21](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.21.vsix).
+2. [Download Quarto Linked Preview 0.0.23](https://github.com/achetverikov/vscode_quarto_sideviewer_extension/raw/refs/heads/main/quarto-linked-preview-0.0.23.vsix).
 3. In VS Code, press **F1**, choose **Extensions: Install from VSIX…**, and select the downloaded file.
 
 ## Open a preview
 
 Open a saved `.qmd` or `.md` file, press **F1**, and choose one of these commands.
 
-- **Quarto Linked Preview: Open to the Side** renders the document and opens the result beside its source. Click **Rebuild HTML** to update the preview, or enable **Quarto Linked Preview › Render On Save** if this extension is the only renderer for that file.
-- **Quarto Linked Preview: Open Rendered HTML to the Side** opens an existing HTML file beside the source. For example, run `quarto render report.md --to html` and keep `report.html` beside `report.md`. The preview reloads when the HTML changes and loads its figures and other resources from the HTML folder and its subfolders.
-- **Quarto Linked Preview: Watch and Render on Save** opens the rendered HTML to the side and keeps it up to date: it runs `quarto preview --to html --no-serve` in the background, which renders the document when it starts and again whenever the source is saved, writing the `.html` beside the source. Click **👁 Watch** / **👁 Stop watching** in the preview to turn it on and off, or run **Quarto Linked Preview: Stop Watching**. Watching stops when the preview closes.
+- **Quarto Linked Preview: Open to the Side** shows the document's HTML (`report.html` beside `report.md`) next to its source, rendering it first with `quarto render --to html` if it does not exist yet. If the HTML is older than the source, the preview says so. The preview reloads whenever the HTML changes, whoever writes it (this extension, `quarto render` in a terminal, another editor), and loads its figures and other resources from the HTML folder and its subfolders.
+- **Quarto Linked Preview: Watch and Render on Save** does the same and also keeps the HTML up to date: it runs `quarto preview --to html --no-serve` in the background, which renders the document when it starts and again whenever the source is saved. Click **👁 Watch** / **👁 Stop watching** in the preview to turn it on and off, or run **Quarto Linked Preview: Stop Watching**. Watching stops when the preview closes.
 
 ## Screenshots
 
@@ -28,13 +27,13 @@ Click **Edit** in the preview and press **Enter** to apply a change. The source 
 
 ## Preview controls
 
-**The toolbar** in the top-right corner of the preview has **✎ Edit**, **💬 Comment** and **↻ Rebuild HTML**. Edit: select the text to change and click it (only that text becomes editable), or click it with nothing selected and then click a paragraph to edit all of it. Comment: select text in the page, then click it. The same two actions appear in a bubble next to any selection. Rebuild shows progress while Quarto renders ("Chunk 12 of 38 · label", then "Running Pandoc…"), in the button, in a notification and in the status bar. A message appears next to the toolbar when an action cannot be done, for example when no text is selected.
+**The toolbar** in the top-right corner of the preview has **✎ Edit**, **💬 Comment**, **🔗 Unlink**, **👁 Watch** and **↻ Rebuild HTML**. Edit: select the text to change and click it (only that text becomes editable), or click it with nothing selected and then click a paragraph to edit all of it. Comment: select text in the page, then click it. The same two actions appear in a bubble next to any selection. Rebuild shows progress while Quarto renders ("Chunk 12 of 38 · label", then "Running Pandoc…"), in the button, in a notification and in the status bar. A message appears next to the toolbar when an action cannot be done, for example when no text is selected.
 
 **Jump to the source.** Hover a paragraph or heading in the preview and an arrow (←) appears beside it; click it and the source editor selects that paragraph (or the figure chunk) and scrolls to it.
 
 **Scroll sync survives edits.** The page's landmarks are matched to the source by their opening words, not by line number, so adding or deleting lines above a paragraph, or tracking a change at the start of one, does not throw the sync off. The extension also keeps the recently saved versions of the source and, when another process rewrites the HTML, uses the version that fits the page best. A paragraph whose opening words were rewritten and cannot be paired with certainty is left out of the sync until the next rebuild. If the HTML is replaced while you are editing in the preview, the reload waits until you finish.
 
-**Rebuild HTML** is available in the preview, the source editor title bar, and the command palette. It saves the source and runs `quarto render --to html`. In **Open Rendered HTML to the Side** mode, the rendered-HTML pane reloads after the file is written. In **Open to the Side** mode, it renders a temporary HTML file that the extension removes after loading.
+**Rebuild HTML** is available in the preview, the source editor title bar, and the command palette. It saves the source and runs `quarto render --to html`, and the preview reloads once the HTML is written.
 
 **While watching**, renders show the same progress, and a failed render (for example, an error in an R chunk) leaves the previous page in place and reports the error. Quarto re-renders when the document itself changes, not when a file it reads (such as a sourced R script) changes; click **Rebuild HTML** for that. While watching, Rebuild restarts `quarto preview`, so it never runs a second render beside it, and **■ Stop** stops the render and watching. Do not run another renderer on the same document at the same time.
 
@@ -47,6 +46,10 @@ To stop a render, click **■ Stop** in the preview, the stop icon in the source
 **Editing in the preview.** To edit just a sentence (or any part of a paragraph), select it and click **✎ Edit** in the bubble next to the selection (or on the toolbar): only the selected text becomes editable. To edit a whole paragraph, click **✎ Edit** on the toolbar (with nothing selected) and then the paragraph. Edit the text in place, then press Enter to apply (Esc cancels). The word-level difference is written to the source as tracked changes, in the CriticMarkup VS Code extension's style: `{~~old~>new~~}{>>AB<<}` for replaced words, `{--old--}{>>AB<<}` for deletions, `{++new++}{>>AB<<}` for additions. The paragraph's rendered text is lined up with its source first, and the edit is checked before it is offered (rejecting every change must give back the original paragraph, accepting them must give the text you typed). It is all or nothing, and it refuses, with the reason, any edit that touches inline R output, a citation or cross-reference, math, a comment, a highlight or text already marked as deleted. Changes inside your own pending `{++addition++}` (or the new half of a `{~~substitution~~}`) are made in place. Italic and bold markers around the text are kept, but formatting you type is not (plain text only). The **Editing** setting turns it off. Nothing is saved automatically: look at the edit, save, then rebuild.
 
 You can edit prose around inline and display equations. When the HTML shows CriticMarkup delimiters as literal text, select the surrounding prose to edit.
+
+**CriticMarkup in the HTML.** Pandoc does not know CriticMarkup: it reads `~~…~~` as strikeout and `~…~` as subscript and takes `{~~old~>new~~}` apart. When a document contains CriticMarkup and its YAML does not name a CriticMarkup filter, **Rebuild HTML** and **Watch** render it with the extension's `criticmarkup.lua` and with that strikeout and subscript syntax off (`-M from:markdown-strikeout-subscript -L criticmarkup.lua`; the Output panel shows the arguments). Additions then show in green, deletions in red strikeout, and comments in brackets. A document that sets up its own filter (`filters: [criticmarkup.lua]`) is rendered as its YAML says. The **CriticMarkup** setting turns this off. HTML rendered elsewhere, for example by `quarto render` in a terminal, does not get the filter. While watching, saving the first CriticMarkup into a document restarts `quarto preview` with the filter.
+
+**Markup views.** When the page has tracked changes or comments, the toolbar has a view list, as in Word: **All markup** shows the changes and comments; **Final** shows the text with every change accepted; **Original** shows the text before the changes. Final and Original hide comments. The view changes at once, without rendering, and is kept when the preview reloads. Comments can be added in every view; switch to All markup to edit.
 
 **Accept or reject tracked edits.** Open **Review edits** in the linked preview toolbar. Use **Previous** and **Next** to review individual changes in the source paragraphs. **Accept** keeps the proposed wording and **Reject** restores the original. You can review several edits before clicking **Rebuild HTML** to save the source and refresh the page.
 
@@ -64,8 +67,9 @@ code --new-window --extensionDevelopmentPath="$PWD"
 
 ## Draft scope
 
-- One open preview at a time. Sync works best in standalone HTML reports; a paragraph whose opening is computed by inline R code is paired with its rendered paragraph by order, when the paragraphs between two text-matched ones agree in number. Generated outputs such as plots stay attached to their section. A document without headings still renders.
-- The extension queues its own renders in each VS Code window. The rendered HTML mode also works across other VS Code windows and render processes, since it only reads the HTML. To pick up changes to supporting files, render the .qmd again.
+- One open preview at a time. Sync works best in standalone HTML reports; a paragraph whose opening is computed by inline R code is paired with its rendered paragraph by order, when the paragraphs between two text-matched ones agree in number. Generated outputs such as plots stay attached to their section. A caption written as the paragraph at the end of a figure div (`::: {#fig-x}`) is a landmark of its own, so a long caption and its figure scroll separately; a caption given in a chunk's `fig-cap` option is not. A document without headings still renders.
+- The preview expects the HTML at the default place, `<name>.html` beside the source; a document whose HTML goes elsewhere (an `output-file`, or a project's `output-dir`) is not supported.
+- The extension queues its own renders in each VS Code window. The preview also works with other VS Code windows and render processes, since it only reads the HTML. To pick up changes to supporting files, render the .qmd again.
 - Website and book navigation and HTML widgets that depend on a server are outside the draft's scope.
 
 Inspired by the source-to-HTML anchor synchronization in [quarto-sync.nvim](https://github.com/luyiyun/quarto-sync.nvim).

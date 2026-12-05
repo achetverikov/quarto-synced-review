@@ -8,6 +8,7 @@ function linkedPreview(renderId, options = {}) {
   let ignoreScrollUntil = 0;
   let framePending = false;
   let linked = options.linked !== false; // scroll together with the source editor
+  let view = options.view || 'all'; // CriticMarkup shown (all), changes accepted (final) or rejected (original)
   const offset = 24;
 
   function normalize(text) {
@@ -20,6 +21,20 @@ function linkedPreview(renderId, options = {}) {
   }
 
   const top = element => element.getBoundingClientRect().top + window.scrollY;
+
+  // Where the source text of a caption paired with landmark id starts, after the prefix
+  // Quarto adds ("Figure S5. "): a character offset in its text, 0 for other blocks.
+  function captionStart(block, id) {
+    const label = block.tagName === 'FIGCAPTION' && lastHeadings.find(heading => heading.id === id)?.label;
+    const text = block.textContent;
+    const at = label ? alnum(text).indexOf(label) : -1;
+    for (let i = 0, n = 0; at > 0 && i < text.length; i++) {
+      if (!alnum(text[i])) continue;
+      if (n === at) return i;
+      n++;
+    }
+    return 0;
+  }
 
   function matchHeadings(headings) {
     lastHeadings = headings;
@@ -39,11 +54,18 @@ function linkedPreview(renderId, options = {}) {
       return normalize(copy.textContent);
     });
     // Text paragraphs only: an image wrapped in <p> has no source paragraph to pair with.
-    const paragraphs = Array.from(article.querySelectorAll('p')).filter(
-      element => !element.closest('figcaption, nav, table, .quarto-title-block, .callout') &&
-        alnum(element.textContent)
+    // A float's caption is one block: the caption paragraph at the end of a figure div
+    // (::: {#fig-x}) is paired with it, so the image and a long caption scroll separately.
+    const paragraphs = Array.from(article.querySelectorAll('p, figcaption')).filter(element =>
+      (element.tagName === 'FIGCAPTION' || !element.closest('figcaption')) &&
+      !element.closest('nav, table, .quarto-title-block, .callout') && alnum(element.textContent)
     );
     const paragraphKeys = paragraphs.map(element => alnum(element.textContent));
+    // A caption starts with its prefix ("Figure S5. "), which is not in the source.
+    const opensWith = (i, label) => {
+      const at = paragraphKeys[i].indexOf(label);
+      return at === 0 || (at > 0 && at <= 30 && paragraphs[i].tagName === 'FIGCAPTION');
+    };
     const used = new Set();
     const matches = new Map();
 
@@ -61,9 +83,7 @@ function linkedPreview(renderId, options = {}) {
         }
       } else if (heading.kind === 'p') {
         if (!heading.label) continue;
-        const index = paragraphKeys.findIndex(
-          (key, i) => i >= nextParagraph && key.startsWith(heading.label)
-        );
+        const index = paragraphKeys.findIndex((key, i) => i >= nextParagraph && opensWith(i, heading.label));
         if (index === -1) continue;
         nextParagraph = index + 1;
         matchedParagraph.set(heading.id, index);
@@ -83,7 +103,8 @@ function linkedPreview(renderId, options = {}) {
     }
 
     // Pass 2: between two matched paragraphs, pair the remaining source paragraphs with
-    // the remaining rendered ones by order, but only when the counts agree.
+    // the remaining rendered ones by order, but only when the counts agree. Captions are
+    // left out: most come from a chunk's fig-cap, which has no source paragraph.
     const claimed = new Set(matches.values());
     const sourceParagraphs = headings.filter(heading => heading.kind === 'p');
     for (let start = 0; start < sourceParagraphs.length;) {
@@ -98,7 +119,8 @@ function linkedPreview(renderId, options = {}) {
         ? matchedParagraph.get(sourceParagraphs[end].id) : paragraphs.length;
       const free = [];
       for (let i = from + 1; i < to; i++) {
-        if (!claimed.has(paragraphs[i]) && !claimed.has(paragraphs[i].firstElementChild)) free.push(i);
+        if (paragraphs[i].tagName !== 'FIGCAPTION' && !claimed.has(paragraphs[i]) &&
+          !claimed.has(paragraphs[i].firstElementChild)) free.push(i);
       }
       if (free.length === end - start) {
         free.forEach((index, k) => matches.set(sourceParagraphs[start + k].id, paragraphs[index]));
@@ -299,10 +321,17 @@ function linkedPreview(renderId, options = {}) {
       };
     }
 
+    // The Final and Original views only hide text, which would still be in the paragraph.
+    const markupHidden = () => {
+      if (view !== 'all') say('Switch the view to All markup to edit');
+      return view !== 'all';
+    };
+
     // The selected text of a linked paragraph becomes the editable part.
     function editSelection() {
       const sel = window.getSelection();
       if (editing || !sel || sel.isCollapsed || !sel.rangeCount || !sel.toString().trim()) return false;
+      if (markupHidden()) return true;
       const range = sel.getRangeAt(0);
       const from = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
       const block = from?.closest('p');
@@ -313,6 +342,7 @@ function linkedPreview(renderId, options = {}) {
 
     tool.onclick = () => {
       if (editing) return;
+      if (markupHidden()) return setMode(false);
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed && sel.toString().trim()) {
         if (!editSelection()) say('That text is not in a paragraph linked to the source, so it cannot be edited here');
@@ -326,7 +356,7 @@ function linkedPreview(renderId, options = {}) {
       event.preventDefault();
       if (isEditable(block)) {
         setMode(false);
-        start(block);
+        if (!markupHidden()) start(block);
       } else say('This paragraph is not linked to the source and cannot be edited here');
     }, true);
     apply.onclick = () => commit();
@@ -409,12 +439,15 @@ function linkedPreview(renderId, options = {}) {
       const exact = anchors.find(a => a.element === block || a.element.parentElement === block);
       const earlier = anchors.filter(a => a.element.compareDocumentPosition(block) &
         Node.DOCUMENT_POSITION_FOLLOWING);
+      // A caption's text as in the source: without its prefix ("Figure S5. ").
+      const cut = exact ? captionStart(block, exact.id) : 0;
+      const full = block.textContent.slice(cut);
       vscode.postMessage({
         type: 'comment', renderId,
         text: inside.toString(), before: preceding.toString().slice(-60),
-        blockText: block.textContent.slice(0, 80), blockFull: block.textContent,
-        selStart: preceding.toString().length,
-        selEnd: preceding.toString().length + inside.toString().length,
+        blockText: full.slice(0, 80), blockFull: full,
+        selStart: Math.max(0, preceding.toString().length - cut),
+        selEnd: Math.max(0, preceding.toString().length + inside.toString().length - cut),
         blockId: exact?.id, afterId: earlier[earlier.length - 1]?.id
       });
       window.getSelection().removeAllRanges();
@@ -522,6 +555,44 @@ function linkedPreview(renderId, options = {}) {
     });
   }
 
+  // Like Word's markup views: All markup; Final, the text with every change accepted; Original,
+  // with every change rejected. Both hide comments. Works on the spans criticmarkup.lua writes.
+  function enableViews(toolbar) {
+    if (!document.querySelector('.cm-add, .cm-del, .cm-hl, .cm-note')) return;
+    const style = document.createElement('style');
+    style.textContent = 'html[data-cm-view] .cm-note, html[data-cm-view] .cm-gap,' +
+      'html[data-cm-view=final] .cm-del, html[data-cm-view=original] .cm-add { display: none }' +
+      'html[data-cm-view] :is(.cm-add, .cm-del, .cm-hl) ' +
+      '{ color: inherit; background: none; text-decoration: none }';
+    document.head.append(style);
+    const select = document.createElement('select');
+    select.title = 'Show the tracked changes and comments, the text with all changes accepted, ' +
+      'or the text before the changes';
+    select.style.cssText = 'padding:2px 4px;font:inherit;color:#222;background:#f3f3f3;' +
+      'border:1px solid #aaa;border-radius:4px;cursor:pointer';
+    [['all', 'All markup'], ['final', 'Final'], ['original', 'Original']].forEach(([value, label]) =>
+      select.append(new Option(label, value)));
+    const show = () => {
+      if (view === 'all') delete document.documentElement.dataset.cmView;
+      else document.documentElement.dataset.cmView = view;
+    };
+    select.value = view;
+    show();
+    select.onchange = () => {
+      // Keep the landmark at the top of the window where it is while the text reflows.
+      const keep = scrollAnchors.findLast(a => top(a.element) <= window.scrollY + offset) ?? scrollAnchors[0];
+      const shift = keep && top(keep.element) - window.scrollY;
+      view = select.value;
+      show();
+      if (keep) {
+        ignoreScrollUntil = performance.now() + 160;
+        window.scrollTo({ top: top(keep.element) - shift, behavior: 'instant' });
+      }
+      vscode.postMessage({ type: 'view', renderId, value: view });
+    };
+    toolbar.append(select);
+  }
+
   window.addEventListener('message', event => {
     const message = event.data;
     if (message?.renderId !== renderId) return;
@@ -592,6 +663,7 @@ function linkedPreview(renderId, options = {}) {
     const editApi = options.edit ? enableEditing(addTool) : undefined;
     if (editApi) enableReview(addTool);
     if (options.comments) enableComments(addTool, editApi);
+    enableViews(toolbar);
     const link = addTool('', '');
     const showLink = () => {
       link.textContent = linked ? '🔗 Unlink' : '🔗 Link';
@@ -605,22 +677,20 @@ function linkedPreview(renderId, options = {}) {
       showLink();
       vscode.postMessage({ type: 'link', renderId, value: linked });
     };
-    if (options.watch !== undefined) {
-      let watching = options.watch;
-      const watch = addTool('', '');
-      const showWatch = () => {
-        watch.textContent = watching ? '👁 Stop watching' : '👁 Watch';
-        watch.title = watching ? 'Stop rendering the document again whenever it changes on disk'
-          : 'Render the document again (with quarto preview) whenever it is saved';
-      };
+    let watching = Boolean(options.watch);
+    const watch = addTool('', '');
+    const showWatch = () => {
+      watch.textContent = watching ? '👁 Stop watching' : '👁 Watch';
+      watch.title = watching ? 'Stop rendering the document again whenever it changes on disk'
+        : 'Render the document again (with quarto preview) whenever it is saved';
+    };
+    showWatch();
+    watch.onclick = () => vscode.postMessage({ type: 'watch', renderId, value: !watching });
+    window.addEventListener('message', event => {
+      if (event.data?.renderId !== renderId || event.data.type !== 'watch') return;
+      watching = event.data.value;
       showWatch();
-      watch.onclick = () => vscode.postMessage({ type: 'watch', renderId, value: !watching });
-      window.addEventListener('message', event => {
-        if (event.data?.renderId !== renderId || event.data.type !== 'watch') return;
-        watching = event.data.value;
-        showWatch();
-      });
-    }
+    });
     const rebuild = addTool('↻ Rebuild HTML', 'Render the document again');
     rebuild.onclick = () => {
       rebuild.disabled = true;
@@ -631,6 +701,7 @@ function linkedPreview(renderId, options = {}) {
     stop.style.display = 'none';
     stop.onclick = () => vscode.postMessage({ type: 'stop', renderId });
     document.body.append(toolbar);
+    if (options.notice) say(options.notice);
     window.addEventListener('message', event => {
       if (event.data?.renderId !== renderId || event.data.type !== 'rendering') return;
       rebuild.disabled = event.data.value;

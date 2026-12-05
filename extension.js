@@ -1,6 +1,5 @@
 const vscode = require('vscode');
 const { spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
@@ -21,6 +20,8 @@ async function activate(context) {
   const output = vscode.window.createOutputChannel('Quarto Linked Preview');
   const bridge = await fs.readFile(path.join(context.extensionPath, 'preview.js'), 'utf8');
   output.appendLine('Quarto Linked Preview ' + context.extension.packageJSON.version + ' started.');
+  const filter = path.join(context.extensionPath, 'criticmarkup.lua');
+  const extraArgs = fileName => criticArgs(fileName, filter);
   let current;
   let renderQueue = Promise.resolve();
   let activeRender; // AbortController of the render now running
@@ -65,7 +66,9 @@ async function activate(context) {
       let done = 0;
       progress.report({ message: 'Starting Quarto…' });
       onLabel?.('Starting…');
-      await runQuarto(uri, ['render', uri.fsPath, '--to', 'html'], output, ({ label, fraction }) => {
+      const args = extraArgs(uri.fsPath);
+      if (args.length) output.appendLine('CriticMarkup: rendering with ' + args.join(' '));
+      await runQuarto(uri, ['render', uri.fsPath, '--to', 'html', ...args], output, ({ label, fraction }) => {
         progress.report({ message: label, increment: Math.max(0, fraction - done) * 100 });
         done = Math.max(done, fraction);
         onLabel?.(label);
@@ -88,16 +91,14 @@ async function activate(context) {
   }
 
   // watch: also start quarto preview, which re-renders the HTML when the source changes.
-  function open(useRenderedHtml = false, watch = false) {
+  function open(watch = false) {
     const editor = vscode.window.activeTextEditor;
     if (!isPreviewSource(editor?.document)) {
-      if (watch && current?.renderedFile) return current.startWatch(); // e.g. the preview has focus
+      if (watch && current) return current.startWatch(); // e.g. the preview has focus
       vscode.window.showInformationMessage('Open a saved .qmd or .md file in the source editor first.');
       return;
     }
-    const { uri, fileName } = editor.document;
-    const renderedFile = useRenderedHtml ? path.join(path.dirname(fileName), path.parse(fileName).name + '.html') : undefined;
-    if (current?.uri.toString() === uri.toString() && current.renderedFile === renderedFile) {
+    if (current?.uri.toString() === editor.document.uri.toString()) {
       // Already open: just show it. Rebuild renders again.
       current.panel.reveal(undefined, true);
       if (watch) current.startWatch();
@@ -105,13 +106,13 @@ async function activate(context) {
       return;
     }
     current?.panel.dispose();
-    const session = openPreview(editor, bridge, output, renderedFile, queueRender, rebuildHtml, stopRender);
+    const session = openPreview(editor, bridge, output, rebuildHtml, stopRender, extraArgs);
     current = session;
     session.panel.onDidDispose(() => {
       if (current === session) current = undefined;
     });
     if (watch) session.startWatch();
-    session.refresh();
+    session.loadIfEmpty();
   }
 
   context.subscriptions.push(
@@ -119,25 +120,27 @@ async function activate(context) {
     vscode.commands.registerCommand('quartoLinkedPreview.open', () => open()),
     vscode.commands.registerCommand('quartoLinkedPreview.rebuild', rebuildCommand),
     vscode.commands.registerCommand('quartoLinkedPreview.stop', stopRender),
-    vscode.commands.registerCommand('quartoLinkedPreview.openRenderedHtml', () => open(true)),
-    vscode.commands.registerCommand('quartoLinkedPreview.watch', () => open(true, true)),
+    vscode.commands.registerCommand('quartoLinkedPreview.watch', () => open(true)),
     vscode.commands.registerCommand('quartoLinkedPreview.stopWatching', () => current?.stopWatch()),
     { dispose: () => current?.panel.dispose() }
   );
 }
 
-function openPreview(source, bridge, output, renderedFile, queueRender, rebuildHtml, stopRender) {
+// The preview shows the HTML that `quarto render --to html` writes beside the source
+// (rendering it first if it is missing) and reloads whenever that file changes.
+function openPreview(source, bridge, output, rebuildHtml, stopRender, extraArgs) {
   const { uri, fileName } = source.document;
-  const resourceRoot = renderedFile && vscode.Uri.file(path.dirname(renderedFile));
+  const renderedFile = path.join(path.dirname(fileName), path.parse(fileName).name + '.html');
+  const resourceRoot = vscode.Uri.file(path.dirname(renderedFile));
   const panel = vscode.window.createWebviewPanel(
     'quartoLinkedPreview', path.basename(fileName) + ' • Preview',
     { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
-    { enableScripts: true, localResourceRoots: resourceRoot ? [resourceRoot] : [], retainContextWhenHidden: true }
+    { enableScripts: true, localResourceRoots: [resourceRoot], retainContextWhenHidden: true }
   );
-  const resourceBase = resourceRoot && panel.webview.asWebviewUri(resourceRoot).toString().replace(/\/?$/, '/');
-  const resourceSource = resourceRoot ? panel.webview.cspSource + ' ' : '';
-  const activity = renderedFile ? 'Opening rendered HTML' : 'Rendering Quarto HTML';
-  panel.webview.html = '<!doctype html><body><p>' + activity + '…</p></body>';
+  const resourceBase = panel.webview.asWebviewUri(resourceRoot).toString().replace(/\/?$/, '/');
+  const resourceSource = panel.webview.cspSource + ' ';
+  const say = text => '<!doctype html><body><p>' + text + '</p></body>';
+  panel.webview.html = say('Opening ' + path.basename(renderedFile) + '…');
   const sourceColumn = source.viewColumn;
   let closed = false;
   let busy = false;
@@ -160,6 +163,7 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
   let review;
   let resolvingChange = false;
   let linked = true; // the Link/Unlink button: scroll the source and the preview together
+  let view = 'all'; // the CriticMarkup view: all (markup shown), final or original
   const history = []; // recently saved versions of the source, oldest first
   const remember = text => {
     if (history[history.length - 1] !== text) history.push(text);
@@ -218,7 +222,11 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
     vscode.workspace.onDidSaveTextDocument(document => {
       if (document.uri.toString() !== uri.toString()) return;
       remember(document.getText());
-      if (!renderedFile && config().get('renderOnSave')) refresh();
+      // E.g. the first tracked change made from the preview: quarto preview needs the filter now.
+      if (watch && extraArgs(fileName).join(' ') !== watch.extra) {
+        output.appendLine(stamp() + 'CriticMarkup in the document changed what Quarto needs; restarting quarto preview.');
+        stopWatch().then(startWatch);
+      }
     }),
     vscode.window.onDidChangeTextEditorVisibleRanges(event => {
       if (event.textEditor === sourceEditor()) sendPosition(event.textEditor);
@@ -227,12 +235,13 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       if (message?.renderId !== renderId) return;
       if (message.type === 'rebuild') rebuild();
       if (message.type === 'stop') stopRender();
-      if (message.type === 'watch' && renderedFile) message.value ? startWatch() : stopWatch();
+      if (message.type === 'watch') message.value ? startWatch() : stopWatch();
       if (message.type === 'comment' && config().get('comments')) addComment(message);
       if (message.type === 'edit' && config().get('editing')) editParagraph(message);
       if (message.type === 'review' && config().get('editing')) return sendReview();
       if (message.type === 'resolveChange' && config().get('editing')) return resolveChange(message);
       if (message.type === 'goto' && typeof message.id === 'string') goToSource(message.id);
+      if (message.type === 'view' && ['all', 'final', 'original'].includes(message.value)) view = message.value;
       if (message.type === 'editing') {
         editingNow = Boolean(message.value);
         if (!editingNow && pending) {
@@ -279,21 +288,19 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       }
     })
   ];
-  if (renderedFile) {
-    const watcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(path.dirname(renderedFile), path.basename(renderedFile))
-    );
-    function reload() {
-      if (rebuilding) return; // rebuild() refreshes once the render has finished
-      incomplete = 0;
-      clearTimeout(reloadTimer);
-      reloadTimer = setTimeout(() => {
-        output.appendLine(stamp() + 'HTML file updated on disk: ' + renderedFile);
-        refresh();
-      }, 250);
-    }
-    listeners.push(watcher, watcher.onDidCreate(reload), watcher.onDidChange(reload));
+  const watcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(path.dirname(renderedFile), path.basename(renderedFile))
+  );
+  function reload() {
+    if (rebuilding) return; // rebuild() refreshes once the render has finished
+    incomplete = 0;
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => {
+      output.appendLine(stamp() + 'HTML file updated on disk: ' + renderedFile);
+      refresh();
+    }, 250);
   }
+  listeners.push(watcher, watcher.onDidCreate(reload), watcher.onDidChange(reload));
   panel.onDidDispose(() => {
     closed = true;
     clearTimeout(reloadTimer);
@@ -302,44 +309,17 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
     listeners.forEach(listener => listener.dispose());
   });
 
+  // The HTML on disk, the saved versions of the source it may have been rendered from, and
+  // whether it is older than the source file.
   async function loadPage() {
-    if (renderedFile) {
-      const html = await fs.readFile(renderedFile, 'utf8').catch(error => {
-        if (error.code === 'ENOENT') {
-          throw Object.assign(new Error('No HTML file at ' + renderedFile + '. Render ' + path.basename(fileName) +
-            ' to HTML to start the linked preview.'), { missing: true });
-        }
-        throw error;
-      });
-      const now = source.document.getText();
-      return { html, candidates: history[history.length - 1] === now ? [...history] : [...history, now] };
-    }
-
-    return queueRender(async signal => {
-      if (closed) return;
-      const savedSource = await fs.readFile(fileName, 'utf8');
-      if (closed) return;
-      output.appendLine('Rendering ' + fileName);
-      // Quarto stages --output - at the source's normal HTML path and removes it afterward.
-      const previewName = 'quarto-linked-preview-' + randomUUID() + '.html';
-      const outputFile = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Window, title: 'Quarto' },
-        progress => runQuarto(
-          uri, ['render', fileName, '--to', 'html', '--output', previewName, '--embed-resources'], output,
-          ({ label }) => {
-            progress.report({ message: label });
-            setRendering(true, label);
-          }, signal));
-      if (!outputFile || path.basename(outputFile) !== previewName) {
-        throw new Error('Quarto did not report the temporary HTML file. See Quarto Linked Preview output.');
-      }
-      const previewPath = path.resolve(path.dirname(fileName), outputFile);
-      try {
-        return { html: await fs.readFile(previewPath, 'utf8'), savedSource };
-      } finally {
-        await fs.rm(previewPath, { force: true });
-      }
-    });
+    const [html, htmlStat, sourceStat] = await Promise.all([
+      fs.readFile(renderedFile, 'utf8'), fs.stat(renderedFile), fs.stat(fileName)
+    ]);
+    const now = source.document.getText();
+    return {
+      html, stale: htmlStat.mtimeMs < sourceStat.mtimeMs,
+      candidates: history[history.length - 1] === now ? [...history] : [...history, now]
+    };
   }
 
   function setRendering(value, label) {
@@ -347,16 +327,18 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
   }
 
   // Watch: `quarto preview` re-renders the document whenever it changes on disk and writes
-  // the .html beside it, and the file watcher above reloads the pane. Rendered-HTML mode only.
+  // the .html beside it, and the file watcher above reloads the pane.
   let watch; // { child, stopping, rendering, label }
   function showWatch() {
-    if (!closed && ready && renderedFile) panel.webview.postMessage({ type: 'watch', renderId, value: Boolean(watch) });
+    if (!closed && ready) panel.webview.postMessage({ type: 'watch', renderId, value: Boolean(watch) });
   }
 
   function startWatch() {
-    if (watch || closed || !renderedFile) return;
-    const child = spawnQuarto(uri, ['preview', fileName, '--to', 'html', '--no-serve', '--no-browser'], output);
-    const state = watch = { child, stopping: false, rendering: false, label: '' };
+    if (watch || closed) return;
+    const extra = extraArgs(fileName);
+    if (extra.length) output.appendLine('CriticMarkup: watching with ' + extra.join(' '));
+    const child = spawnQuarto(uri, ['preview', fileName, '--to', 'html', '--no-serve', '--no-browser', ...extra], output);
+    const state = watch = { child, stopping: false, rendering: false, label: '', extra: extra.join(' ') };
     output.appendLine(stamp() + 'Watching ' + fileName + ' with quarto preview.');
     showWatch();
     let feed, report, finish; // progress of the render now running
@@ -577,8 +559,7 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
     }
   }
 
-  // The Rebuild button. With a rendered-HTML preview this writes the .html beside the
-  // source (the file watcher then reloads the pane); otherwise refresh() already renders.
+  // The Rebuild button: render the .html beside the source, then reload the pane.
   async function rebuild() {
     if (closed) return;
     if (watch) {
@@ -589,7 +570,6 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       return startWatch();
     }
     if (source.document.isDirty) await source.document.save();
-    if (!renderedFile) return refresh();
     setRendering(true);
     rebuilding = true;
     try {
@@ -598,6 +578,10 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       refresh();
     } catch (error) {
       showError(output, error);
+      if (displayedHtml === undefined && !closed) {
+        panel.webview.html = say(error.stopped ? 'Render stopped. Run the Open command again to render.'
+          : 'Could not render ' + path.basename(fileName) + '. See Quarto Linked Preview in Output.');
+      }
     } finally {
       rebuilding = false;
       setRendering(false);
@@ -611,14 +595,13 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
       return;
     }
     busy = true;
-    if (!renderedFile) setRendering(true);
     try {
       const page = preloaded ?? await loadPage();
-      if (closed || queued || !page) return;
+      if (closed || queued) return;
       const { html } = page;
       if (!/<\/html>\s*$/i.test(html)) {
         // Another process may still be writing the file; its final write triggers a reload.
-        if (renderedFile && incomplete++ < 40) {
+        if (incomplete++ < 40) {
           if (incomplete === 1) output.appendLine(stamp() + 'HTML file is still being written; waiting.');
           clearTimeout(reloadTimer);
           reloadTimer = setTimeout(refresh, 500);
@@ -644,24 +627,21 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
         return;
       }
       pending = undefined;
-      let savedSource = page.savedSource;
-      if (savedSource === undefined) {
-        // Rendered by another process: use the saved version of the source that fits the page best.
-        const choice = chooseSnapshot(html, page.candidates);
-        savedSource = choice.text;
-        output.appendLine('The page matches saved version ' + (choice.index + 1) + ' of ' +
-          page.candidates.length + ' (' + choice.score + ' of ' + choice.total + ' paragraph openings).');
-      }
-      renderedText = savedSource;
+      // The page may be from an earlier save: use the saved version of the source that fits it best.
+      const choice = chooseSnapshot(html, page.candidates);
+      output.appendLine('The page matches saved version ' + (choice.index + 1) + ' of ' +
+        page.candidates.length + ' (' + choice.score + ' of ' + choice.total + ' paragraph openings).');
+      renderedText = choice.text;
       sourceVersion = undefined; // landmarks have to be mapped again
-      renderedHeadings = readHeadings(savedSource);
+      renderedHeadings = readHeadings(choice.text);
       lastKey = undefined;
       matched = new Set();
       ignoreEditorUntil = 0;
       ready = false;
       renderId++;
-      const previewHtml = resourceBase ? resolveResources(html, resourceBase) : html;
-      panel.webview.html = previewHtml.replace(/<head(?:\s[^>]*)?>/i, tag =>
+      const notice = page.stale && !watch ? 'The HTML is older than the source; click Rebuild HTML or Watch' : undefined;
+      if (notice) output.appendLine(stamp() + path.basename(renderedFile) + ' is older than ' + path.basename(fileName) + '.');
+      panel.webview.html = resolveResources(html, resourceBase).replace(/<head(?:\s[^>]*)?>/i, tag =>
         tag +
         '<meta http-equiv="Content-Security-Policy" content="' +
         `default-src 'none'; script-src ${resourceSource}'unsafe-inline' https: data: blob:; ` +
@@ -670,32 +650,24 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
         'connect-src https:; frame-src https:; worker-src blob:;">' +
         '<script>(' + bridge + ')(' + renderId + ',' +
         JSON.stringify({
-          comments: config().get('comments'), edit: config().get('editing'), linked,
-          watch: renderedFile ? Boolean(watch) : undefined
+          comments: config().get('comments'), edit: config().get('editing'), linked, view, watch: Boolean(watch), notice
         }) +
         ');</script>'
       );
       const firstLoad = displayedHtml === undefined;
       displayedHtml = html;
-      output.appendLine(stamp() + 'Preview ' + (firstLoad ? 'loaded' : 'reloaded') + ', showing ' +
-        (renderedFile || 'Quarto output for ' + fileName + ' (temporary HTML)') +
+      output.appendLine(stamp() + 'Preview ' + (firstLoad ? 'loaded' : 'reloaded') + ', showing ' + renderedFile +
         ' (editing ' + (config().get('editing') ? 'on' : 'off') +
         ', comments ' + (config().get('comments') ? 'on' : 'off') + ').');
     } catch (error) {
       if (!closed && !queued) {
-        if (error.missing && watch) {
+        if (error.code === 'ENOENT' && watch) {
           // The file watcher loads the page once quarto preview has written it.
-          panel.webview.html = '<!doctype html><body><p>Waiting for quarto preview to render ' +
-            path.basename(fileName) + '…</p></body>';
+          panel.webview.html = say('Waiting for quarto preview to render ' + path.basename(fileName) + '…');
           return;
         }
         showError(output, error);
-        setRendering(false);
-        if (!ready) {
-          panel.webview.html = '<!doctype html><body><p>' + (error.stopped
-            ? 'Render stopped. Run the Open command again to render.'
-            : 'Could not open the preview. See Quarto Linked Preview in Output.') + '</p></body>';
-        }
+        if (!ready) panel.webview.html = say('Could not open the preview. See Quarto Linked Preview in Output.');
       }
     } finally {
       busy = false;
@@ -706,12 +678,28 @@ function openPreview(source, bridge, output, renderedFile, queueRender, rebuildH
     }
   }
 
-  // For a preview with no page yet (render stopped or failed) that is not already loading one.
+  // For a preview with no page yet: load the HTML, rendering it first if it is missing.
   function loadIfEmpty() {
-    if (displayedHtml === undefined && !busy) refresh();
+    if (displayedHtml !== undefined || busy || rebuilding) return;
+    if (watch || fsSync.existsSync(renderedFile)) return refresh();
+    panel.webview.html = say('Rendering ' + path.basename(fileName) + ' to HTML…');
+    rebuild();
   }
 
-  return { uri, panel, renderedFile, refresh, rebuild, loadIfEmpty, startWatch, stopWatch, stopWatchRender };
+  return { uri, panel, rebuild, loadIfEmpty, startWatch, stopWatch, stopWatchRender };
+}
+
+// For a document with CriticMarkup that does not set up a filter for it itself (none named
+// in its YAML): the extension's criticmarkup.lua, with Pandoc's ~~strikeout~~ and ~subscript~
+// off, as they would take {~~old~>new~~} apart before the filter sees it. The reader options
+// go in as metadata: `--from` on the command line bypasses Quarto's own reader and fails.
+function criticArgs(fileName, filter) {
+  if (!vscode.workspace.getConfiguration('quartoLinkedPreview', vscode.Uri.file(fileName)).get('criticMarkup')) return [];
+  const text = fsSync.readFileSync(fileName, 'utf8');
+  if (!/\{(?:\+\+|--|~~|==|>>)/.test(text)) return [];
+  const yaml = text.match(/^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)?.[1] ?? '';
+  if (/critic/i.test(yaml)) return [];
+  return [...(/^from:/m.test(yaml) ? [] : ['-M', 'from:markdown-strikeout-subscript']), '-L', filter];
 }
 
 function quartoCommand(uri) {
