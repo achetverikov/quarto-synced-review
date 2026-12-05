@@ -2,7 +2,7 @@
 
 Work on a Quarto (`.qmd`) or Markdown (`.md`) document beside its rendered HTML. The two panes scroll together, and from the preview you can jump to the source, edit text, add comments and review tracked changes.
 
-https://github.com/user-attachments/assets/69ad3c3a-9553-44aa-bb8b-28796ed5fcb2
+https://github.com/user-attachments/assets/51bc2434-1849-413e-b352-86b2c240d9f9
 
 ![A manuscript's Methods section: the Quarto source with a figure and a numbered equation on the left, and the same section rendered in the synced preview on the right](docs/media/synced-review.webp)
 
