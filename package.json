@@ -4,6 +4,7 @@
   "description": "Edit, comment on and review tracked changes in the rendered Quarto HTML, which scrolls in sync with its source.",
   "version": "0.0.27",
   "publisher": "local",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/achetverikov/quarto-synced-review"

@@ -72,3 +72,7 @@ code --new-window --extensionDevelopmentPath="$PWD"
 ```
 
 Inspired by the source-to-HTML anchor synchronization in [quarto-sync.nvim](https://github.com/luyiyun/quarto-sync.nvim).
+
+## License
+
+[MIT](LICENSE) © 2026 Andrey Chetverikov. You may use, change and share the code, also commercially, as long as the copyright and license notice stay with it.
